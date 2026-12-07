@@ -1,0 +1,85 @@
+=== Verity ===
+Contributors: askverity
+Tags: woocommerce, site search, analytics, pixel, chat
+Requires at least: 6.5
+Tested up to: 7.1
+Requires PHP: 7.4
+Stable tag: 0.1.0
+License: GPLv2 or later
+License URI: https://www.gnu.org/licenses/gpl-2.0.html
+
+Adds the Verity Pixel, site search and website chat to your WordPress or WooCommerce store, without pasting code.
+
+== Description ==
+
+The Verity plugin adds the Verity tags to every page of your store:
+
+* **Pixel**: measures visits and events on your store, after your visitor's consent.
+* **Site search**: replaces your theme's search with Verity site search, with prices and add to cart on WooCommerce.
+* **Website chat**: shows the Verity chat on your store.
+* **Server-side conversions** (WooCommerce): orders carry the visitor's consent and click data, so Verity can send them to Meta, Pinterest and GA4.
+* **Shop events** (WooCommerce): product views, add to carts, removals, checkout starts and purchases with their products go to the Pixel, which passes them to the Meta pixel and the Pinterest Tag after marketing consent. Works with classic and block themes, the mini cart and the cart block, without Google Tag Manager or theme code.
+
+You enter your site key from Verity under **Settings → Verity** and switch on the features you use. Every feature is off by default, and nothing loads on your store until you enter a site key and switch a feature on. Shop events are on by default but only work while the Pixel is switched on.
+
+The plugin works on WooCommerce stores and on WordPress sites without WooCommerce. It adds no database tables, no scheduled tasks and no REST routes, and it makes no requests from your server. The tags it prints are the same for every visitor, so full-page caching stays safe. The exceptions: with server-side conversions on, a logged-in customer's Pixel tag carries their customer id for Meta (page caches do not serve pages to logged-in users); and with shop events on, a page that carries one visitor's events (the checkout, the order-received page, the first page after a cart change) is sent with `Cache-Control: no-store` and marked for page caches not to store it.
+
+A Verity account is required.
+
+== Installation ==
+
+1. Install and activate the plugin from **Plugins → Add New**, or upload the zip under **Plugins → Add New → Upload Plugin**.
+2. Go to **Settings → Verity**.
+3. Paste the site key from your Pixel or site search settings in Verity.
+4. Switch on the Pixel, site search and website chat as needed, and copy the consent settings from your Pixel settings in Verity.
+5. If you pasted a Verity snippet into your theme or a header and footer plugin before, remove it: the plugin adds the same tags.
+
+== Frequently Asked Questions ==
+
+= Does the plugin send data from my server? =
+
+No. The plugin only prints script tags into your pages. The tags are loaded by your visitors' browsers, from Verity, as described under External services.
+
+= Do I need WooCommerce? =
+
+No. Without WooCommerce the Pixel, site search and chat still work; site search then shows results without add to cart.
+
+= I already pasted the Verity snippet. What now? =
+
+Remove the pasted snippet when you install the plugin. Two copies of the same tag do not load twice, but a pasted snippet with other settings can win over the plugin's.
+
+= What does "Send orders server-side" do? =
+
+It is off by default. When you switch it on, the Pixel keeps the visitor's consent choice and ad click ids in a first-party cookie (`__Host-vrt_oc`), and at checkout the plugin copies the valid values onto the order as hidden order fields (`_vrt_*`). Verity reads them with the order and sends the purchase to the Meta, Pinterest and GA4 destinations you set up in Verity. The order-received page also tells the Pixel about the purchase, so the browser and server events count as one. The plugin itself still makes no requests from your server.
+
+= What does "Send shop events" do? =
+
+It is on by default and works while the Pixel is on. On a WooCommerce store the plugin tells the Pixel about product views (`view_item`), add to carts and removals (`add_to_cart`, `remove_from_cart`), checkout starts (`begin_checkout`) and purchases (`purchase`, with the ordered products). Cart changes are picked up on your server from WooCommerce itself, so every add to cart button counts once, and handed to the Pixel with the visitor's next page or cart update. The Pixel passes the events to the Meta pixel and the Pinterest Tag after marketing consent. With it on, events that Google Tag Manager or a Google plugin puts in the data layer are not counted a second time. Under **Product ID in shop events** pick the same product IDs as on your Meta and Pinterest destinations in Verity.
+
+= Where do I find my site key? =
+
+In Verity, in your Pixel settings or your site search settings. It starts with `pxs_`.
+
+== External services ==
+
+This plugin connects your store to Verity, a third-party service. The plugin itself makes no server-side requests. It prints script tags into your store's pages; your visitors' browsers then load them from the hosts below. Nothing loads until you enter a site key under Settings → Verity and switch a feature on, and each feature can be switched off at any time.
+
+* **Verity Pixel** (`px.vrtdg.com`), only when the Pixel is switched on: the browser loads the Pixel script `v1.js`, the on-site messages script that `v1.js` loads, when a vendor tag is set, the vendor tag script `vt1.js`, and, with shop events on a WooCommerce store, the shop events script `wc1.js`; it sends events to the Pixel's event endpoint on the same host. It sends a visitor id (stored in the visitor's browser once the consent purpose allows it), the page URL, the events on the page (such as page views) and the visitor's consent state.
+* **Verity site search** (`search.vrtdg.com`), only when site search is switched on: the browser loads the search scripts `s1.js`, `sw1.js` and `wm1.js`. It sends the visitor's search queries and the site key.
+* **Verity website chat** (`chat.vrtdg.com`), only when website chat is switched on: the browser loads the chat script `c1.js`. It sends the visitor's chat messages and the site key.
+* **Vendor tags loaded by the Pixel**, only when the Pixel is switched on, an id is entered for that vendor, and the visitor has given marketing consent: the Pinterest Tag (Pinterest; loads `s.pinimg.com/ct/core.js`, which sends to Pinterest) and the Meta Pixel (Meta; loads `connect.facebook.net/en_US/fbevents.js`, which sends to Meta). Each receives the page URL and the events on the page, under that vendor's own terms: [Pinterest terms](https://policy.pinterest.com/terms-of-service), [Pinterest privacy policy](https://policy.pinterest.com/privacy-policy), [Meta terms](https://www.facebook.com/legal/terms), [Meta privacy policy](https://www.facebook.com/privacy/policy).
+* **Server-side conversions** (Verity), only when "Send orders server-side" is switched on, on a WooCommerce store: the plugin makes no request itself. At checkout it copies the visitor's consent choice, Verity visitor id and ad click ids (Meta, Google, Microsoft, TikTok and Pinterest click ids, and the GA4 client and session id when analytics consent was given) from the Pixel's first-party cookie onto the order. Verity reads them with the order through the WooCommerce REST API key or webhook you set up in Verity, and sends the purchase to the Meta Conversions API, the Pinterest Conversions API and GA4 when you connect those destinations in Verity, under each vendor's terms linked above. The order-received page passes the order id, total and currency to the Pixel. For a logged-in customer the Pixel tag carries their customer id, which the Meta Pixel sends to Meta, hashed, after marketing consent.
+* **Shop events** (Verity Pixel), only when "Send shop events" and the Pixel are switched on, on a WooCommerce store: the plugin makes no request itself. It hands the events to the Pixel in your own pages and in WooCommerce's own cart responses: product ids (and the SKU or Facebook plugin id you chose for the ad tags), product names, prices, quantities, the currency and, for a purchase, the order id and total. No name, e-mail address, address or customer id. Cart changes wait in the visitor's own WooCommerce session for at most 5 minutes until their next response; nothing per visitor is put in a page a cache can store. The Pixel sends the events to Verity and, after marketing consent, to the Meta Pixel and the Pinterest Tag, as described above.
+* **Google Analytics 4 measurement id**: the Pixel loads no Google script. With an id entered and analytics consent given, it reads the visitor's GA4 session cookie for that stream so Verity can attribute orders to the GA4 session.
+
+== Privacy ==
+
+With "Send orders server-side" on, each order holds the buyer's consent choice, Verity visitor id and ad click ids as hidden order fields (`_vrt_*`). Click ids are personal data. They are only stored when the buyer gave marketing consent (the GA4 ids only with analytics consent), a refusal stores no click id, and a cookie older than 24 hours is ignored. The fields are included in WordPress's personal data export (Tools > Export Personal Data) and removed by its personal data erasure (Tools > Erase Personal Data), also after the switch is turned off. These tools reach only the copy on your store: the data Verity already received with an order is not erased by them, so forward an erasure request to Verity as well. Deleting the plugin removes its settings and these order fields from every order. Add the `__Host-vrt_oc` cookie and these order fields to your privacy policy.
+
+Verity's terms of service: https://ask-verity.com/terms
+Verity's privacy policy: https://ask-verity.com/privacy
+
+== Changelog ==
+
+= 0.1.0 =
+* First release: Settings → Verity with the site key, the Pixel (consent settings and vendor tags), site search and website chat.
