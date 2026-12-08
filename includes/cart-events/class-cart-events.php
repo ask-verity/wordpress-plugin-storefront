@@ -28,6 +28,16 @@ defined( 'ABSPATH' ) || exit;
  *   `template_redirect` like a page with a queue, and skipped when headers
  *   were already sent.
  *
+ * The cart snapshot (`vrt('cart', …)`, Verity_Storefront_Cart_Snapshot):
+ * the cart hooks set a dirty flag; the next answer carries the live cart
+ * beside the queue (`cart` in the same payload), and the footer prints it as
+ * `vrt('cart', …)`. Cart and checkout pages print the current cart always; a
+ * logout prints `lines: []` on the next page.
+ *
+ * The cart recovery link (Verity_Storefront_Cart_Recovery): a query-var
+ * handler on `?vrt_cart=` that rebuilds the cart and redirects to the cart
+ * page. It adds no table, route or AJAX action, and has its own switch.
+ *
  * Delivery, take-and-clear, through the channel the next response has:
  * - a full page: decided at `template_redirect` (no-store header and
  *   DONOTCACHEPAGE before any output), printed in `wp_footer`;
@@ -80,6 +90,20 @@ final class Verity_Storefront_Cart_Events {
 	private static $page_checkout = false;
 
 	/**
+	 * Whether this page was decided to carry the live cart (template_redirect).
+	 *
+	 * @var bool
+	 */
+	private static $page_cart = false;
+
+	/**
+	 * Whether this page was decided to carry a logout's `lines: []`.
+	 *
+	 * @var bool
+	 */
+	private static $page_reset = false;
+
+	/**
 	 * Whether an error was already logged in this request.
 	 *
 	 * @var bool
@@ -87,13 +111,14 @@ final class Verity_Storefront_Cart_Events {
 	private static $logged = false;
 
 	/**
-	 * `headers_sent` and `header`, as callables. PHP's own functions cannot
+	 * `headers_sent`, `header` and a setcookie (wc_setcookie's signature;
+	 * null: WooCommerce's own), as callables. PHP's own functions cannot
 	 * be stubbed in the unit tests, so the tests pass stand-ins through
 	 * use_http(); production never calls it.
 	 *
-	 * @var array{0: callable, 1: callable}
+	 * @var array{0: callable, 1: callable, 2: callable|null}
 	 */
-	private static $http = array( 'headers_sent', 'header' );
+	private static $http = array( 'headers_sent', 'header', null );
 
 	/**
 	 * Whether the module runs: "Send shop events" on and a Pixel tag that can
@@ -124,6 +149,10 @@ final class Verity_Storefront_Cart_Events {
 		add_action( 'woocommerce_after_cart_item_quantity_update', array( __CLASS__, 'on_quantity' ), 10, 4 );
 		add_action( 'woocommerce_remove_cart_item', array( __CLASS__, 'on_remove' ), 10, 2 );
 		add_action( 'woocommerce_restore_cart_item', array( __CLASS__, 'on_restore' ), 10, 2 );
+		foreach ( Verity_Storefront_Cart_Snapshot::DIRTY_HOOKS as $hook ) {
+			add_action( $hook, array( __CLASS__, 'on_dirty' ), 10, 0 );
+		}
+		add_action( 'wp_logout', array( __CLASS__, 'on_logout' ), 10, 0 );
 		add_filter( 'woocommerce_add_to_cart_fragments', array( __CLASS__, 'fragments' ), 10, 1 );
 		add_action( 'woocommerce_blocks_loaded', array( __CLASS__, 'register_store_api' ) );
 		add_action( 'template_redirect', array( __CLASS__, 'decide_page' ), 1000 );
@@ -140,20 +169,23 @@ final class Verity_Storefront_Cart_Events {
 		self::$increases     = array();
 		self::$page_drain    = false;
 		self::$page_checkout = false;
+		self::$page_cart     = false;
+		self::$page_reset    = false;
 		self::$logged        = false;
-		self::$http          = array( 'headers_sent', 'header' );
+		self::$http          = array( 'headers_sent', 'header', null );
 		Verity_Storefront_Cart_Events_Queue::reset();
 	}
 
 	/**
-	 * Replaces `headers_sent` and `header` (unit tests only).
+	 * Replaces `headers_sent`, `header` and setcookie (unit tests only).
 	 *
-	 * @param callable $headers_sent Returns whether headers were sent.
-	 * @param callable $header       Sends one header line.
+	 * @param callable      $headers_sent Returns whether headers were sent.
+	 * @param callable      $header       Sends one header line.
+	 * @param callable|null $setcookie    Sets a cookie (wc_setcookie's signature).
 	 * @return void
 	 */
-	public static function use_http( callable $headers_sent, callable $header ) {
-		self::$http = array( $headers_sent, $header );
+	public static function use_http( callable $headers_sent, callable $header, $setcookie = null ) {
+		self::$http = array( $headers_sent, $header, is_callable( $setcookie ) ? $setcookie : null );
 	}
 
 	// ---- capture ------------------------------------------------------------
@@ -247,6 +279,33 @@ final class Verity_Storefront_Cart_Events {
 			if ( null !== $item && isset( $item['quantity'] ) && is_numeric( $item['quantity'] ) ) {
 				self::capture( 'add_to_cart', self::line( $item ), (int) $item['quantity'] );
 			}
+		} catch ( \Throwable $e ) {
+			self::log( $e );
+		}
+	}
+
+	/**
+	 * A cart hook of Verity_Storefront_Cart_Snapshot::DIRTY_HOOKS: the cart
+	 * changed, the next answer carries the snapshot.
+	 *
+	 * @return void
+	 */
+	public static function on_dirty() {
+		try {
+			Verity_Storefront_Cart_Snapshot::mark();
+		} catch ( \Throwable $e ) {
+			self::log( $e );
+		}
+	}
+
+	/**
+	 * `wp_logout`: the next page prints `lines: []`.
+	 *
+	 * @return void
+	 */
+	public static function on_logout() {
+		try {
+			Verity_Storefront_Cart_Snapshot::on_logout( self::$http[2] );
 		} catch ( \Throwable $e ) {
 			self::log( $e );
 		}
@@ -428,6 +487,15 @@ final class Verity_Storefront_Cart_Events {
 	}
 
 	/**
+	 * Whether this is the cart page (classic or block).
+	 *
+	 * @return bool
+	 */
+	private static function is_cart_page() {
+		return function_exists( 'is_cart' ) && is_cart();
+	}
+
+	/**
 	 * Whether this is the checkout form itself: `is_checkout()` is also true
 	 * on the order-pay and order-received endpoints, which are not a
 	 * checkout start.
@@ -472,7 +540,8 @@ final class Verity_Storefront_Cart_Events {
 	// ---- delivery -----------------------------------------------------------
 
 	/**
-	 * `woocommerce_add_to_cart_fragments`: the queue as one fragment, on the
+	 * `woocommerce_add_to_cart_fragments`: the queue and a pending cart
+	 * snapshot as one fragment, on the
 	 * `wc-ajax` answers the Pixel reads only. The value is a string (side
 	 * cart plugins iterate fragments too) under a key that matches no
 	 * element, so WooCommerce's cart-fragments script inserts nothing.
@@ -485,11 +554,11 @@ final class Verity_Storefront_Cart_Events {
 			if ( ! is_array( $fragments ) || ! self::is_read_wc_ajax() ) {
 				return $fragments;
 			}
-			$events = Verity_Storefront_Cart_Events_Queue::take( time() );
-			if ( array() === $events ) {
+			$payload = self::take_payload();
+			if ( null === $payload ) {
 				return $fragments;
 			}
-			$json = wp_json_encode( Verity_Storefront_Cart_Events_Queue::payload( $events ), Verity_Storefront_Cart_Events_Builder::JSON_FLAGS );
+			$json = wp_json_encode( $payload, Verity_Storefront_Cart_Events_Builder::JSON_FLAGS );
 			if ( is_string( $json ) ) {
 				$fragments[ self::FRAGMENT_KEY ] = $json;
 			}
@@ -535,10 +604,11 @@ final class Verity_Storefront_Cart_Events {
 	}
 
 	/**
-	 * The cart extension data: the queue as the payload, only inside a REST
+	 * The cart extension data: the queue and a pending snapshot as the
+	 * payload, only inside a REST
 	 * request (step 0: the callback also runs while the cart, checkout and
 	 * mini cart render into page HTML, which the Pixel never reads; there it
-	 * returns nothing and the queue waits for the page footer).
+	 * returns nothing and the queue and the flag wait for the page footer).
 	 *
 	 * @return array
 	 */
@@ -547,8 +617,8 @@ final class Verity_Storefront_Cart_Events {
 			if ( ! function_exists( 'wp_is_serving_rest_request' ) || ! wp_is_serving_rest_request() ) {
 				return array();
 			}
-			$events = Verity_Storefront_Cart_Events_Queue::take( time() );
-			return array() === $events ? array() : Verity_Storefront_Cart_Events_Queue::payload( $events );
+			$payload = self::take_payload();
+			return null === $payload ? array() : $payload;
 		} catch ( \Throwable $e ) {
 			self::log( $e );
 			return array();
@@ -568,25 +638,65 @@ final class Verity_Storefront_Cart_Events {
 				'context'     => array( 'view', 'edit' ),
 				'readonly'    => true,
 			),
+			'cart'   => array(
+				'description' => 'The cart for the Verity Pixel after a change, delivered once.',
+				'type'        => 'object',
+				'context'     => array( 'view', 'edit' ),
+				'readonly'    => true,
+			),
 		);
 	}
 
 	/**
+	 * The payload for a fragment or the Store API: the queue (take-and-clear)
+	 * and, when the flag is set, the live cart under `cart`; null when there
+	 * is neither. `events` is always present: an older `wc1.js` skips a
+	 * payload without it.
+	 *
+	 * @return array<string, mixed>|null
+	 */
+	private static function take_payload() {
+		$now    = time();
+		$events = Verity_Storefront_Cart_Events_Queue::take( $now );
+		$cart   = Verity_Storefront_Cart_Snapshot::take( $now );
+		if ( array() === $events && null === $cart ) {
+			return null;
+		}
+		$payload = Verity_Storefront_Cart_Events_Queue::payload( $events );
+		if ( null !== $cart ) {
+			$payload['cart'] = $cart;
+		}
+		return $payload;
+	}
+
+	/**
 	 * `template_redirect` (late, after any redirect): a page that will carry
-	 * one visitor's events (the queue, or begin_checkout on the checkout form
-	 * with a non-empty cart) is marked uncacheable here, before any output.
-	 * With headers already sent nothing per visitor is printed: the queue
-	 * waits and begin_checkout is skipped.
+	 * one visitor's events (the queue, begin_checkout on the checkout form
+	 * with a non-empty cart, a pending cart snapshot, the current cart on a
+	 * cart or checkout page with lines, or a logout's `lines: []`) is marked
+	 * uncacheable here, before any output. Since WooCommerce 10.1 cart and
+	 * checkout lose `no-store` for guests, so ours replaces theirs. With
+	 * headers already sent nothing per visitor is printed: the queue, the
+	 * flag and the logout cookie wait, begin_checkout is skipped.
 	 *
 	 * @return void
 	 */
 	public static function decide_page() {
 		try {
-			$queue    = 0 < Verity_Storefront_Cart_Events_Queue::count( time() );
+			$now      = time();
+			$queue    = 0 < Verity_Storefront_Cart_Events_Queue::count( $now );
 			$checkout = self::is_checkout_form() && array() !== self::checkout_lines();
-			if ( ( $queue || $checkout ) && self::send_no_store() ) {
+			$cart     = Verity_Storefront_Cart_Snapshot::pending( $now )
+				|| ( ( self::is_cart_page() || self::is_checkout_form() ) && Verity_Storefront_Cart_Snapshot::has_lines() );
+			$reset    = Verity_Storefront_Cart_Snapshot::reset_requested();
+			if ( ( $queue || $checkout || $cart || $reset ) && self::send_no_store() ) {
 				self::$page_drain    = $queue;
 				self::$page_checkout = $checkout;
+				self::$page_cart     = $cart;
+				self::$page_reset    = $reset;
+				if ( $reset ) {
+					Verity_Storefront_Cart_Snapshot::end_reset( self::$http[2] );
+				}
 			}
 		} catch ( \Throwable $e ) {
 			self::log( $e );
@@ -616,9 +726,10 @@ final class Verity_Storefront_Cart_Events {
 	}
 
 	/**
-	 * `wp_footer`: on a page decided at template_redirect, prints the queue
-	 * and then begin_checkout (the adds happened before the checkout start),
-	 * in one script.
+	 * `wp_footer`: on a page decided at template_redirect, prints the queue,
+	 * then begin_checkout (the adds happened before the checkout start), then
+	 * a logout's `lines: []` and the live cart, in one script. One snapshot
+	 * per page: the current cart, never a pending one as well.
 	 *
 	 * @return void
 	 */
@@ -626,8 +737,12 @@ final class Verity_Storefront_Cart_Events {
 		try {
 			$drain               = self::$page_drain;
 			$checkout            = self::$page_checkout;
+			$cart                = self::$page_cart;
+			$reset               = self::$page_reset;
 			self::$page_drain    = false;
 			self::$page_checkout = false;
+			self::$page_cart     = false;
+			self::$page_reset    = false;
 			$events              = $drain ? Verity_Storefront_Cart_Events_Queue::take( time() ) : array();
 			if ( $checkout ) {
 				$props = self::event_props( 'begin_checkout', self::checkout_lines() );
@@ -638,22 +753,35 @@ final class Verity_Storefront_Cart_Events {
 					);
 				}
 			}
-			self::print_script( $events );
+			$snapshots = $reset ? array( array( 'lines' => array() ) ) : array();
+			if ( $cart ) {
+				$wire = Verity_Storefront_Cart_Snapshot::current();
+				if ( null !== $wire ) {
+					Verity_Storefront_Cart_Snapshot::clear();
+					if ( ! $reset || array() !== $wire['lines'] ) {
+						$snapshots[] = $wire;
+					}
+				}
+			}
+			self::print_script( $events, $snapshots );
 		} catch ( \Throwable $e ) {
 			self::log( $e );
 		}
 	}
 
 	/**
-	 * Prints events as one inline script with the opt-outs (the Pixel stub's
-	 * and the purchase script's), or nothing when there is no event.
+	 * Prints events and cart snapshots as one inline script with the
+	 * opt-outs (the Pixel stub's and the purchase script's), or nothing when
+	 * there is neither.
 	 *
-	 * @param array $events Events: name, props.
+	 * @param array $events    Events: name, props.
+	 * @param array $snapshots Cart snapshots (Verity_Storefront_Cart_Snapshot::wire).
 	 * @return void
 	 */
-	public static function print_script( array $events ) {
-		$script = Verity_Storefront_Cart_Events_Builder::script( $events );
-		if ( null === $script ) {
+	public static function print_script( array $events, array $snapshots = array() ) {
+		$script = (string) Verity_Storefront_Cart_Events_Builder::script( $events )
+			. (string) Verity_Storefront_Cart_Snapshot::script( $snapshots );
+		if ( '' === $script ) {
 			return;
 		}
 		$opt_out = array();

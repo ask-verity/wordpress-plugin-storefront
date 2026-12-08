@@ -1,7 +1,8 @@
 <?php
 /**
  * The shop events module's option ("Send shop events", "Product ID in shop
- * events"; plan 2026-11-23 woo cart events D4a, D5).
+ * events"; plan 2026-11-23 woo cart events D4a, D5; "Cart recovery link",
+ * plan 2026-12-07 the WordPress plugin feeds the abandoned-cart journey).
  *
  * @package Verity_Storefront
  */
@@ -86,8 +87,10 @@ final class Verity_Storefront_Cart_Events_Settings {
 	}
 
 	/**
-	 * The settings when nothing is stored: on, with the default product id.
-	 * On by default because the plugin was never released without it (D5).
+	 * The settings when nothing is stored: on, with the default product id
+	 * and the recovery link. On by default because the plugin was never
+	 * released without it (D5); the recovery link is on by default with shop
+	 * events, its own switch so a fault in it can be switched off alone.
 	 *
 	 * @return array
 	 */
@@ -95,6 +98,7 @@ final class Verity_Storefront_Cart_Events_Settings {
 		return array(
 			'enabled'           => true,
 			'content_id_format' => self::CONTENT_ID_FORMATS[0],
+			'recovery_link'     => true,
 		);
 	}
 
@@ -116,6 +120,9 @@ final class Verity_Storefront_Cart_Events_Settings {
 		if ( isset( $stored['content_id_format'] ) && in_array( $stored['content_id_format'], self::CONTENT_ID_FORMATS, true ) ) {
 			$options['content_id_format'] = $stored['content_id_format'];
 		}
+		if ( array_key_exists( 'recovery_link', $stored ) && is_bool( $stored['recovery_link'] ) ) {
+			$options['recovery_link'] = $stored['recovery_link'];
+		}
 		return $options;
 	}
 
@@ -127,6 +134,16 @@ final class Verity_Storefront_Cart_Events_Settings {
 	public static function enabled(): bool {
 		$options = self::get_options();
 		return $options['enabled'];
+	}
+
+	/**
+	 * Whether "Cart recovery link" is on.
+	 *
+	 * @return bool
+	 */
+	public static function recovery_link(): bool {
+		$options = self::get_options();
+		return $options['recovery_link'];
 	}
 
 	/**
@@ -178,17 +195,23 @@ final class Verity_Storefront_Cart_Events_Settings {
 		$input = is_array( $input ) ? $input : array();
 		$out   = $old;
 
-		if ( ! array_key_exists( 'enabled', $input ) ) {
-			// A checkbox that is not ticked is not posted: missing means off.
-			$out['enabled'] = false;
-		} else {
-			$raw = $input['enabled'];
+		$switches = array(
+			'enabled'       => __( 'Send shop events', 'verity' ),
+			'recovery_link' => __( 'Cart recovery link', 'verity' ),
+		);
+		foreach ( $switches as $key => $label ) {
+			if ( ! array_key_exists( $key, $input ) ) {
+				// A checkbox that is not ticked is not posted: missing means off.
+				$out[ $key ] = false;
+				continue;
+			}
+			$raw = $input[ $key ];
 			if ( true === $raw || 1 === $raw || '1' === $raw ) {
-				$out['enabled'] = true;
+				$out[ $key ] = true;
 			} elseif ( false === $raw || 0 === $raw || '0' === $raw || '' === $raw ) {
-				$out['enabled'] = false;
+				$out[ $key ] = false;
 			} else {
-				self::invalid( 'enabled', __( 'Send shop events', 'verity' ) );
+				self::invalid( $key, $label );
 			}
 		}
 
@@ -203,7 +226,7 @@ final class Verity_Storefront_Cart_Events_Settings {
 	}
 
 	/**
-	 * Registers the section and its two fields.
+	 * Registers the section and its three fields.
 	 *
 	 * @return void
 	 */
@@ -228,6 +251,13 @@ final class Verity_Storefront_Cart_Events_Settings {
 			self::SECTIONS,
 			'verity_storefront_cart_events',
 			array( 'label_for' => 'verity-storefront-cart-events-content-id-format' )
+		);
+		add_settings_field(
+			'verity_storefront_cart_events_recovery_link',
+			__( 'Cart recovery link', 'verity' ),
+			array( __CLASS__, 'render_recovery_link_field' ),
+			self::SECTIONS,
+			'verity_storefront_cart_events'
 		);
 	}
 
@@ -278,6 +308,22 @@ final class Verity_Storefront_Cart_Events_Settings {
 		}
 		echo '</select>';
 		echo '<p class="description">' . esc_html__( 'The product IDs the Meta pixel and the Pinterest Tag get: send the IDs your Meta catalogue and Pinterest catalog use. A catalogue filled by the WooCommerce Facebook plugin uses its wc_post_id_ IDs; an item without a SKU is sent with its product or variation ID. Pick the same value as Product IDs on your Meta and Pinterest destinations in Verity. Verity\'s own data always keeps the product or variation ID.', 'verity' ) . '</p>';
+	}
+
+	/**
+	 * Prints the recovery link switch and its help line.
+	 *
+	 * @return void
+	 */
+	public static function render_recovery_link_field() {
+		$options = self::get_options();
+		printf(
+			'<label for="verity-storefront-cart-events-recovery-link"><input type="checkbox" id="verity-storefront-cart-events-recovery-link" name="%1$s" value="1" %2$s /> %3$s</label>',
+			esc_attr( self::OPTION . '[recovery_link]' ),
+			checked( true, $options['recovery_link'], false ),
+			esc_html__( 'Enabled', 'verity' )
+		);
+		echo '<p class="description">' . esc_html__( 'Gives the cart sent to the Pixel a link that fills the cart again, for the abandoned-cart reminder. Opening it adds only published products that can be bought, at most what is in stock, and never lowers what is already in the cart. Switched off, a reminder links to your home page instead.', 'verity' ) . '</p>';
 	}
 
 	/**

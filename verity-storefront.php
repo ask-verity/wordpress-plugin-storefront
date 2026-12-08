@@ -2,7 +2,7 @@
 /**
  * Plugin Name:          Verity
  * Description:          Adds the Verity Pixel, site search and website chat tags to your store. Nothing loads until you enter a site key and switch a feature on.
- * Version:              0.1.0
+ * Version:              0.2.0
  * Requires at least:    6.5
  * Requires PHP:         7.4
  * WC requires at least: 9.0
@@ -26,7 +26,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
 
-define( 'VERITY_STOREFRONT_VERSION', '0.1.0' );
+define( 'VERITY_STOREFRONT_VERSION', '0.2.0' );
 define( 'VERITY_STOREFRONT_FILE', __FILE__ );
 define( 'VERITY_STOREFRONT_DIR', plugin_dir_path( __FILE__ ) );
 define( 'VERITY_STOREFRONT_MIN_PHP', '7.4' );
@@ -106,8 +106,11 @@ Verity_Storefront_Conversions_Settings::init();
 require_once VERITY_STOREFRONT_DIR . 'includes/cart-events/class-cart-events-settings.php';
 require_once VERITY_STOREFRONT_DIR . 'includes/cart-events/class-cart-events-builder.php';
 require_once VERITY_STOREFRONT_DIR . 'includes/cart-events/class-cart-events-queue.php';
+require_once VERITY_STOREFRONT_DIR . 'includes/cart-events/class-cart-snapshot.php';
+require_once VERITY_STOREFRONT_DIR . 'includes/cart-events/class-cart-recovery.php';
 require_once VERITY_STOREFRONT_DIR . 'includes/cart-events/class-cart-events.php';
 Verity_Storefront_Cart_Events_Settings::init();
+Verity_Storefront_Cart_Recovery::init( Verity_Storefront_Cart_Events_Settings::recovery_link() );
 Verity_Storefront_Cart_Events::init(
 	Verity_Storefront_Cart_Events::should_run( Verity_Storefront_Settings::get_options(), Verity_Storefront_Cart_Events_Settings::enabled() )
 );
