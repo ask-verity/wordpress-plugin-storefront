@@ -54,8 +54,7 @@ final class Verity_Storefront_Tags {
 		} catch ( \Throwable $e ) {
 			if ( ! self::$logged ) {
 				self::$logged = true;
-				// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log -- class name only, no setting value.
-				error_log( 'verity-storefront: tag render failed: ' . get_class( $e ) );
+				Verity_Storefront_Log::error( 'verity-storefront: tag render failed: ' . get_class( $e ) );
 			}
 		}
 	}
@@ -77,6 +76,7 @@ final class Verity_Storefront_Tags {
 			'conversions'          => $woo && class_exists( 'Verity_Storefront_Conversions_Settings' ) && Verity_Storefront_Conversions_Settings::enabled(),
 			'customer_id'          => $woo ? self::customer_id() : 0,
 			'commerce_events'      => $woo ? self::commerce_events() : null,
+			'identify_checkout'    => $woo && class_exists( 'Verity_Storefront_Cart_Events_Settings' ) && Verity_Storefront_Cart_Events_Settings::identify(),
 		);
 	}
 
@@ -162,7 +162,8 @@ final class Verity_Storefront_Tags {
 				$woo,
 				! empty( $c['conversions'] ),
 				isset( $c['customer_id'] ) ? (int) $c['customer_id'] : 0,
-				isset( $c['commerce_events'] ) ? $c['commerce_events'] : null
+				isset( $c['commerce_events'] ) ? $c['commerce_events'] : null,
+				! empty( $c['identify_checkout'] )
 			);
 			$out['pixel'] = null === $attrs
 				? array( 'reason' => $invalid )

@@ -34,6 +34,11 @@ defined( 'ABSPATH' ) || exit;
  * `vrt('cart', …)`. Cart and checkout pages print the current cart always; a
  * logout prints `lines: []` on the next page.
  *
+ * Identify (Verity_Storefront_Identify, behind its own switch): a logged-in
+ * shopper's `vrt('identify', {email})` once per session and after a login,
+ * printed first in the footer of a page decided no-store here, never in a
+ * fragment or a Store API answer.
+ *
  * The cart recovery link (Verity_Storefront_Cart_Recovery): a query-var
  * handler on `?vrt_cart=` that rebuilds the cart and redirects to the cart
  * page. It adds no table, route or AJAX action, and has its own switch.
@@ -104,6 +109,14 @@ final class Verity_Storefront_Cart_Events {
 	private static $page_reset = false;
 
 	/**
+	 * The identify this page was decided to carry (template_redirect): the
+	 * user id and the address, or null (Verity_Storefront_Identify).
+	 *
+	 * @var array{0: int, 1: string}|null
+	 */
+	private static $page_identify = null;
+
+	/**
 	 * Whether an error was already logged in this request.
 	 *
 	 * @var bool
@@ -171,6 +184,7 @@ final class Verity_Storefront_Cart_Events {
 		self::$page_checkout = false;
 		self::$page_cart     = false;
 		self::$page_reset    = false;
+		self::$page_identify = null;
 		self::$logged        = false;
 		self::$http          = array( 'headers_sent', 'header', null );
 		Verity_Storefront_Cart_Events_Queue::reset();
@@ -633,13 +647,13 @@ final class Verity_Storefront_Cart_Events {
 	public static function store_api_schema() {
 		return array(
 			'events' => array(
-				'description' => 'Cart events for the Verity Pixel, delivered once.',
+				'description' => __( 'Cart events for the Verity Pixel, delivered once.', 'verity' ),
 				'type'        => 'array',
 				'context'     => array( 'view', 'edit' ),
 				'readonly'    => true,
 			),
 			'cart'   => array(
-				'description' => 'The cart for the Verity Pixel after a change, delivered once.',
+				'description' => __( 'The cart for the Verity Pixel after a change, delivered once.', 'verity' ),
 				'type'        => 'object',
 				'context'     => array( 'view', 'edit' ),
 				'readonly'    => true,
@@ -673,7 +687,8 @@ final class Verity_Storefront_Cart_Events {
 	 * `template_redirect` (late, after any redirect): a page that will carry
 	 * one visitor's events (the queue, begin_checkout on the checkout form
 	 * with a non-empty cart, a pending cart snapshot, the current cart on a
-	 * cart or checkout page with lines, or a logout's `lines: []`) is marked
+	 * cart or checkout page with lines, a logout's `lines: []`, or a
+	 * logged-in shopper's identify) is marked
 	 * uncacheable here, before any output. Since WooCommerce 10.1 cart and
 	 * checkout lose `no-store` for guests, so ours replaces theirs. With
 	 * headers already sent nothing per visitor is printed: the queue, the
@@ -689,11 +704,13 @@ final class Verity_Storefront_Cart_Events {
 			$cart     = Verity_Storefront_Cart_Snapshot::pending( $now )
 				|| ( ( self::is_cart_page() || self::is_checkout_form() ) && Verity_Storefront_Cart_Snapshot::has_lines() );
 			$reset    = Verity_Storefront_Cart_Snapshot::reset_requested();
-			if ( ( $queue || $checkout || $cart || $reset ) && self::send_no_store() ) {
+			$identify = Verity_Storefront_Identify::due();
+			if ( ( $queue || $checkout || $cart || $reset || null !== $identify ) && self::send_no_store() ) {
 				self::$page_drain    = $queue;
 				self::$page_checkout = $checkout;
 				self::$page_cart     = $cart;
 				self::$page_reset    = $reset;
+				self::$page_identify = $identify;
 				if ( $reset ) {
 					Verity_Storefront_Cart_Snapshot::end_reset( self::$http[2] );
 				}
@@ -726,10 +743,12 @@ final class Verity_Storefront_Cart_Events {
 	}
 
 	/**
-	 * `wp_footer`: on a page decided at template_redirect, prints the queue,
+	 * `wp_footer`: on a page decided at template_redirect, prints the
+	 * identify (so the events after it belong to the person), the queue,
 	 * then begin_checkout (the adds happened before the checkout start), then
 	 * a logout's `lines: []` and the live cart, in one script. One snapshot
-	 * per page: the current cart, never a pending one as well.
+	 * per page: the current cart, never a pending one as well. The identify
+	 * is recorded as done only once it was printed.
 	 *
 	 * @return void
 	 */
@@ -739,10 +758,12 @@ final class Verity_Storefront_Cart_Events {
 			$checkout            = self::$page_checkout;
 			$cart                = self::$page_cart;
 			$reset               = self::$page_reset;
+			$identify            = self::$page_identify;
 			self::$page_drain    = false;
 			self::$page_checkout = false;
 			self::$page_cart     = false;
 			self::$page_reset    = false;
+			self::$page_identify = null;
 			$events              = $drain ? Verity_Storefront_Cart_Events_Queue::take( time() ) : array();
 			if ( $checkout ) {
 				$props = self::event_props( 'begin_checkout', self::checkout_lines() );
@@ -763,32 +784,38 @@ final class Verity_Storefront_Cart_Events {
 					}
 				}
 			}
-			self::print_script( $events, $snapshots );
+			$identify_script = null === $identify ? null : Verity_Storefront_Identify::script( $identify[1] );
+			if ( self::print_script( $events, $snapshots, $identify_script ) && null !== $identify_script ) {
+				Verity_Storefront_Identify::done( $identify[0], self::$http[2] );
+			}
 		} catch ( \Throwable $e ) {
 			self::log( $e );
 		}
 	}
 
 	/**
-	 * Prints events and cart snapshots as one inline script with the
-	 * opt-outs (the Pixel stub's and the purchase script's), or nothing when
-	 * there is neither.
+	 * Prints an identify, events and cart snapshots as one inline script
+	 * with the opt-outs (the Pixel stub's and the purchase script's), or
+	 * nothing when there is none of them; whether it printed.
 	 *
-	 * @param array $events    Events: name, props.
-	 * @param array $snapshots Cart snapshots (Verity_Storefront_Cart_Snapshot::wire).
-	 * @return void
+	 * @param array       $events    Events: name, props.
+	 * @param array       $snapshots Cart snapshots (Verity_Storefront_Cart_Snapshot::wire).
+	 * @param string|null $identify  Verity_Storefront_Identify::script(), or null.
+	 * @return bool
 	 */
-	public static function print_script( array $events, array $snapshots = array() ) {
-		$script = (string) Verity_Storefront_Cart_Events_Builder::script( $events )
+	public static function print_script( array $events, array $snapshots = array(), $identify = null ) {
+		$script = (string) $identify
+			. (string) Verity_Storefront_Cart_Events_Builder::script( $events )
 			. (string) Verity_Storefront_Cart_Snapshot::script( $snapshots );
 		if ( '' === $script ) {
-			return;
+			return false;
 		}
 		$opt_out = array();
 		foreach ( Verity_Storefront_Tag_Attributes::OPT_OUT as $pair ) {
 			$opt_out[ $pair[0] ] = $pair[1];
 		}
 		wp_print_inline_script_tag( $script, $opt_out );
+		return true;
 	}
 
 	/**
@@ -802,7 +829,6 @@ final class Verity_Storefront_Cart_Events {
 			return;
 		}
 		self::$logged = true;
-		// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log -- class name only, no cart or setting value.
-		error_log( 'verity-storefront: shop events failed: ' . get_class( $e ) );
+		Verity_Storefront_Log::error( 'verity-storefront: shop events failed: ' . get_class( $e ) );
 	}
 }

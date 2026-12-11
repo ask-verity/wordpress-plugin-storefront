@@ -121,8 +121,13 @@ final class Verity_Storefront_Conversions {
 		if ( ! is_object( $order ) || ! method_exists( $order, 'update_meta_data' ) ) {
 			return;
 		}
-		// phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- validated value by value against fixed patterns in Verity_Storefront_Conversions_Carrier::parse; never printed.
-		$raw  = isset( $_COOKIE[ Verity_Storefront_Conversions_Carrier::COOKIE ] ) ? wp_unslash( $_COOKIE[ Verity_Storefront_Conversions_Carrier::COOKIE ] ) : null;
+		// Sanitized as it is read, then validated value by value against the
+		// fixed patterns in Verity_Storefront_Conversions_Carrier::parse(). A
+		// value the Pixel writes holds none of the characters
+		// sanitize_text_field() removes, so it changes no accepted value.
+		$raw  = isset( $_COOKIE[ Verity_Storefront_Conversions_Carrier::COOKIE ] ) && is_string( $_COOKIE[ Verity_Storefront_Conversions_Carrier::COOKIE ] )
+			? sanitize_text_field( wp_unslash( $_COOKIE[ Verity_Storefront_Conversions_Carrier::COOKIE ] ) )
+			: null;
 		$meta = Verity_Storefront_Conversions_Carrier::parse( $raw, time() );
 		foreach ( Verity_Storefront_Conversions_Carrier::meta_keys() as $key ) {
 			$order->delete_meta_data( $key );
@@ -330,8 +335,7 @@ final class Verity_Storefront_Conversions {
 			return;
 		}
 		self::$logged = true;
-		// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log -- class name only, no order or setting value.
-		error_log( 'verity-storefront: purchase event failed: ' . get_class( $e ) );
+		Verity_Storefront_Log::error( 'verity-storefront: purchase event failed: ' . get_class( $e ) );
 	}
 
 	/**

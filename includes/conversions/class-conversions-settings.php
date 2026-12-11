@@ -145,13 +145,13 @@ final class Verity_Storefront_Conversions_Settings {
 	public static function register_fields() {
 		add_settings_section(
 			'verity_storefront_conversions',
-			__( 'Server-side conversions', 'verity' ),
+			esc_html__( 'Server-side conversions', 'verity' ),
 			array( __CLASS__, 'render_section' ),
 			self::SECTIONS
 		);
 		add_settings_field(
 			'verity_storefront_conversions_enabled',
-			__( 'Send orders server-side', 'verity' ),
+			esc_html__( 'Send orders server-side', 'verity' ),
 			array( __CLASS__, 'render_field' ),
 			self::SECTIONS,
 			'verity_storefront_conversions'

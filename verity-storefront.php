@@ -2,7 +2,7 @@
 /**
  * Plugin Name:          Verity
  * Description:          Adds the Verity Pixel, site search and website chat tags to your store. Nothing loads until you enter a site key and switch a feature on.
- * Version:              0.2.0
+ * Version:              0.3.0
  * Requires at least:    6.5
  * Requires PHP:         7.4
  * WC requires at least: 9.0
@@ -26,7 +26,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
 
-define( 'VERITY_STOREFRONT_VERSION', '0.2.0' );
+define( 'VERITY_STOREFRONT_VERSION', '0.3.0' );
 define( 'VERITY_STOREFRONT_FILE', __FILE__ );
 define( 'VERITY_STOREFRONT_DIR', plugin_dir_path( __FILE__ ) );
 define( 'VERITY_STOREFRONT_MIN_PHP', '7.4' );
@@ -87,6 +87,7 @@ function verity_storefront_declare_wc_compatibility() {
 }
 add_action( 'before_woocommerce_init', 'verity_storefront_declare_wc_compatibility' );
 
+require_once VERITY_STOREFRONT_DIR . 'includes/class-log.php';
 require_once VERITY_STOREFRONT_DIR . 'includes/class-validation.php';
 require_once VERITY_STOREFRONT_DIR . 'includes/class-settings.php';
 
@@ -109,10 +110,22 @@ require_once VERITY_STOREFRONT_DIR . 'includes/cart-events/class-cart-events-que
 require_once VERITY_STOREFRONT_DIR . 'includes/cart-events/class-cart-snapshot.php';
 require_once VERITY_STOREFRONT_DIR . 'includes/cart-events/class-cart-recovery.php';
 require_once VERITY_STOREFRONT_DIR . 'includes/cart-events/class-cart-events.php';
+require_once VERITY_STOREFRONT_DIR . 'includes/cart-events/class-identify.php';
 Verity_Storefront_Cart_Events_Settings::init();
-Verity_Storefront_Cart_Recovery::init( Verity_Storefront_Cart_Events_Settings::recovery_link() );
+// The recovery link is opened only on a store with a valid site key: a
+// store that never set the plugin up handles no ?vrt_cart= at all.
+Verity_Storefront_Cart_Recovery::init(
+	Verity_Storefront_Cart_Events_Settings::recovery_link()
+	&& null !== Verity_Storefront_Validation::site_key( Verity_Storefront_Settings::get_options()['site_key'] ?? null )
+);
 Verity_Storefront_Cart_Events::init(
 	Verity_Storefront_Cart_Events::should_run( Verity_Storefront_Settings::get_options(), Verity_Storefront_Cart_Events_Settings::enabled() )
+);
+// Identify shoppers by e-mail (off by default): a logged-in shopper's address
+// printed on a no-store page; the checkout field is read by wc1.js.
+Verity_Storefront_Identify::init(
+	Verity_Storefront_Cart_Events::should_run( Verity_Storefront_Settings::get_options(), Verity_Storefront_Cart_Events_Settings::enabled() )
+	&& Verity_Storefront_Cart_Events_Settings::identify()
 );
 
 // Server-side conversions (a WooCommerce module): its checkout hooks are

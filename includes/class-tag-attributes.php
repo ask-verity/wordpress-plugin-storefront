@@ -52,14 +52,24 @@ final class Verity_Storefront_Tag_Attributes {
 	 * Pixel write the order carrier cookie, `data-meta-external-id` is the
 	 * logged-in customer's bare id for Meta's `external_id`, and
 	 * `data-commerce-events` makes this plugin the page's one commerce source
-	 * (ADR-0641). No Verity backend knows the visitor or the store's checkout,
-	 * so the builder never emits them and no setting can name them.
+	 * (ADR-0641), and `data-identify-checkout` makes wc1.js identify the
+	 * address typed in the checkout e-mail field (plan 2026-12-07 the
+	 * WordPress plugin feeds the abandoned-cart journey, part 6). No Verity
+	 * backend knows the visitor or the store's checkout, so the builder never
+	 * emits them and no setting can name them.
 	 */
 	const PIXEL_WOOCOMMERCE_ATTRIBUTE_NAMES = array(
 		'data-platform',
 		'data-meta-external-id',
 		'data-commerce-events',
+		'data-identify-checkout',
 	);
+
+	/**
+	 * The one value of `data-identify-checkout` (sites.py
+	 * WOOCOMMERCE_IDENTIFY_CHECKOUT_VALUE), the value the SDK gates on.
+	 */
+	const PIXEL_IDENTIFY_CHECKOUT_VALUE = '1';
 
 	/**
 	 * The closed values of `data-commerce-events` (sites.py
@@ -247,18 +257,23 @@ final class Verity_Storefront_Tag_Attributes {
 	 * string, which is the digest Verity's server-side leg sends for the
 	 * order's `customer_id` (meta_external_id_vectors.json). A guest has none.
 	 *
-	 * Independently of that switch, `data-commerce-events` last, when
+	 * Independently of that switch, `data-commerce-events` when
 	 * `$commerce_events` is one of PIXEL_COMMERCE_EVENTS_VALUES (null with
-	 * "Send shop events" off; any other value renders no attribute).
+	 * "Send shop events" off; any other value renders no attribute), and
+	 * last `data-identify-checkout="1"` with "Identify shoppers by e-mail"
+	 * on (`$identify_checkout` true), only next to `data-commerce-events`:
+	 * wc1.js, which reads the field, loads only on such a page. The same on
+	 * every page, so a cached page stays the same for every visitor.
 	 *
 	 * @param array<int, array{0: string, 1: string}>|null $attrs           The Pixel list (pixel()), or null.
 	 * @param bool                                         $woocommerce     Whether WooCommerce is active.
 	 * @param bool                                         $conversions     Whether "Send orders server-side" is on.
 	 * @param int                                          $customer_id     The logged-in user id, 0 for a guest.
 	 * @param string|null                                  $commerce_events The `data-commerce-events` value, or null.
+	 * @param bool                                         $identify_checkout Whether "Identify shoppers by e-mail" is on.
 	 * @return array<int, array{0: string, 1: string}>|null
 	 */
-	public static function pixel_woocommerce( $attrs, $woocommerce, $conversions, $customer_id, $commerce_events = null ) {
+	public static function pixel_woocommerce( $attrs, $woocommerce, $conversions, $customer_id, $commerce_events = null, $identify_checkout = false ) {
 		if ( null === $attrs || true !== $woocommerce ) {
 			return $attrs;
 		}
@@ -280,6 +295,9 @@ final class Verity_Storefront_Tag_Attributes {
 		}
 		if ( $events ) {
 			$attrs[] = array( 'data-commerce-events', $commerce_events );
+			if ( true === $identify_checkout ) {
+				$attrs[] = array( 'data-identify-checkout', self::PIXEL_IDENTIFY_CHECKOUT_VALUE );
+			}
 		}
 		return self::closed( $attrs, array_merge( self::PIXEL_ATTRIBUTE_NAMES, self::PIXEL_WOOCOMMERCE_ATTRIBUTE_NAMES ) );
 	}

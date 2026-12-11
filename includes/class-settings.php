@@ -223,6 +223,12 @@ final class Verity_Storefront_Settings {
 			return '';
 		}
 		$valid = call_user_func( array( 'Verity_Storefront_Validation', $validator ), $raw );
+		// A selector is stored only without markup and control characters: a
+		// CSS selector never needs `<`, and the shared loader rule (which
+		// accepts them and escapes on output) stays the same in every language.
+		if ( 'search_selector' === $key && null !== $valid && 1 === preg_match( '/[<\x00-\x08\x0B\x0E-\x1F\x7F]/', $valid ) ) {
+			$valid = null;
+		}
 		if ( null !== $valid ) {
 			return $valid;
 		}
@@ -294,7 +300,7 @@ final class Verity_Storefront_Settings {
 
 		add_settings_section(
 			'verity_storefront_site_key',
-			__( 'Site key', 'verity' ),
+			esc_html__( 'Site key', 'verity' ),
 			array( __CLASS__, 'render_site_key_section' ),
 			$page
 		);
@@ -302,7 +308,7 @@ final class Verity_Storefront_Settings {
 
 		add_settings_section(
 			'verity_storefront_pixel',
-			__( 'Pixel', 'verity' ),
+			esc_html__( 'Pixel', 'verity' ),
 			array( __CLASS__, 'render_pixel_section' ),
 			$page
 		);
@@ -319,7 +325,7 @@ final class Verity_Storefront_Settings {
 
 		add_settings_section(
 			'verity_storefront_search',
-			__( 'Site search', 'verity' ),
+			esc_html__( 'Site search', 'verity' ),
 			array( __CLASS__, 'render_search_section' ),
 			$page
 		);
@@ -328,7 +334,7 @@ final class Verity_Storefront_Settings {
 
 		add_settings_section(
 			'verity_storefront_chat',
-			__( 'Website chat', 'verity' ),
+			esc_html__( 'Website chat', 'verity' ),
 			array( __CLASS__, 'render_chat_section' ),
 			$page
 		);
@@ -337,7 +343,7 @@ final class Verity_Storefront_Settings {
 		if ( self::non_production_allowed() ) {
 			add_settings_section(
 				'verity_storefront_environment',
-				__( 'Environment', 'verity' ),
+				esc_html__( 'Environment', 'verity' ),
 				array( __CLASS__, 'render_environment_section' ),
 				$page
 			);

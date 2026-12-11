@@ -395,7 +395,8 @@ final class Verity_Storefront_Cart_Snapshot {
 	 * @return bool
 	 */
 	public static function reset_requested() {
-		return isset( $_COOKIE[ self::RESET_COOKIE ] ) && '1' === $_COOKIE[ self::RESET_COOKIE ];
+		return isset( $_COOKIE[ self::RESET_COOKIE ] ) && is_string( $_COOKIE[ self::RESET_COOKIE ] )
+			&& '1' === sanitize_key( wp_unslash( $_COOKIE[ self::RESET_COOKIE ] ) );
 	}
 
 	/**

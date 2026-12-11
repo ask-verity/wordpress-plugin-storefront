@@ -1,8 +1,9 @@
 <?php
 /**
  * The shop events module's option ("Send shop events", "Product ID in shop
- * events"; plan 2026-11-23 woo cart events D4a, D5; "Cart recovery link",
- * plan 2026-12-07 the WordPress plugin feeds the abandoned-cart journey).
+ * events"; plan 2026-11-23 woo cart events D4a, D5; "Cart recovery link"
+ * and "Identify shoppers by e-mail", plan 2026-12-07 the WordPress plugin
+ * feeds the abandoned-cart journey).
  *
  * @package Verity_Storefront
  */
@@ -91,6 +92,8 @@ final class Verity_Storefront_Cart_Events_Settings {
 	 * and the recovery link. On by default because the plugin was never
 	 * released without it (D5); the recovery link is on by default with shop
 	 * events, its own switch so a fault in it can be switched off alone.
+	 * Identify is off by default: it sends a shopper's e-mail address, a
+	 * choice the merchant makes (plan 2026-12-07, OQ1).
 	 *
 	 * @return array
 	 */
@@ -99,6 +102,7 @@ final class Verity_Storefront_Cart_Events_Settings {
 			'enabled'           => true,
 			'content_id_format' => self::CONTENT_ID_FORMATS[0],
 			'recovery_link'     => true,
+			'identify'          => false,
 		);
 	}
 
@@ -123,6 +127,9 @@ final class Verity_Storefront_Cart_Events_Settings {
 		if ( array_key_exists( 'recovery_link', $stored ) && is_bool( $stored['recovery_link'] ) ) {
 			$options['recovery_link'] = $stored['recovery_link'];
 		}
+		if ( array_key_exists( 'identify', $stored ) && is_bool( $stored['identify'] ) ) {
+			$options['identify'] = $stored['identify'];
+		}
 		return $options;
 	}
 
@@ -144,6 +151,16 @@ final class Verity_Storefront_Cart_Events_Settings {
 	public static function recovery_link(): bool {
 		$options = self::get_options();
 		return $options['recovery_link'];
+	}
+
+	/**
+	 * Whether "Identify shoppers by e-mail" is on.
+	 *
+	 * @return bool
+	 */
+	public static function identify(): bool {
+		$options = self::get_options();
+		return $options['identify'];
 	}
 
 	/**
@@ -198,6 +215,7 @@ final class Verity_Storefront_Cart_Events_Settings {
 		$switches = array(
 			'enabled'       => __( 'Send shop events', 'verity' ),
 			'recovery_link' => __( 'Cart recovery link', 'verity' ),
+			'identify'      => __( 'Identify shoppers by e-mail', 'verity' ),
 		);
 		foreach ( $switches as $key => $label ) {
 			if ( ! array_key_exists( $key, $input ) ) {
@@ -226,27 +244,27 @@ final class Verity_Storefront_Cart_Events_Settings {
 	}
 
 	/**
-	 * Registers the section and its three fields.
+	 * Registers the section and its four fields.
 	 *
 	 * @return void
 	 */
 	public static function register_fields() {
 		add_settings_section(
 			'verity_storefront_cart_events',
-			__( 'Shop events', 'verity' ),
+			esc_html__( 'Shop events', 'verity' ),
 			array( __CLASS__, 'render_section' ),
 			self::SECTIONS
 		);
 		add_settings_field(
 			'verity_storefront_cart_events_enabled',
-			__( 'Send shop events', 'verity' ),
+			esc_html__( 'Send shop events', 'verity' ),
 			array( __CLASS__, 'render_enabled_field' ),
 			self::SECTIONS,
 			'verity_storefront_cart_events'
 		);
 		add_settings_field(
 			'verity_storefront_cart_events_content_id_format',
-			__( 'Product ID in shop events', 'verity' ),
+			esc_html__( 'Product ID in shop events', 'verity' ),
 			array( __CLASS__, 'render_content_id_field' ),
 			self::SECTIONS,
 			'verity_storefront_cart_events',
@@ -254,8 +272,15 @@ final class Verity_Storefront_Cart_Events_Settings {
 		);
 		add_settings_field(
 			'verity_storefront_cart_events_recovery_link',
-			__( 'Cart recovery link', 'verity' ),
+			esc_html__( 'Cart recovery link', 'verity' ),
 			array( __CLASS__, 'render_recovery_link_field' ),
+			self::SECTIONS,
+			'verity_storefront_cart_events'
+		);
+		add_settings_field(
+			'verity_storefront_cart_events_identify',
+			esc_html__( 'Identify shoppers by e-mail', 'verity' ),
+			array( __CLASS__, 'render_identify_field' ),
 			self::SECTIONS,
 			'verity_storefront_cart_events'
 		);
@@ -324,6 +349,22 @@ final class Verity_Storefront_Cart_Events_Settings {
 			esc_html__( 'Enabled', 'verity' )
 		);
 		echo '<p class="description">' . esc_html__( 'Gives the cart sent to the Pixel a link that fills the cart again, for the abandoned-cart reminder. Opening it adds only published products that can be bought, at most what is in stock, and never lowers what is already in the cart. Switched off, a reminder links to your home page instead.', 'verity' ) . '</p>';
+	}
+
+	/**
+	 * Prints the identify switch and its help line.
+	 *
+	 * @return void
+	 */
+	public static function render_identify_field() {
+		$options = self::get_options();
+		printf(
+			'<label for="verity-storefront-cart-events-identify"><input type="checkbox" id="verity-storefront-cart-events-identify" name="%1$s" value="1" %2$s /> %3$s</label>',
+			esc_attr( self::OPTION . '[identify]' ),
+			checked( true, $options['identify'], false ),
+			esc_html__( 'Enabled', 'verity' )
+		);
+		echo '<p class="description">' . esc_html__( 'Sends the e-mail address of a logged-in customer, and the address a shopper types in the checkout e-mail field, to the Pixel, so an abandoned-cart reminder can reach them. The address is not checked: anyone can type any address. It is sent only after consent, never to the Meta pixel or the Pinterest Tag. Mention it in your privacy policy. Needs Send shop events.', 'verity' ) . '</p>';
 	}
 
 	/**

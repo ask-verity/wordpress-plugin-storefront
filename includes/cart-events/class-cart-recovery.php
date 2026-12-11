@@ -70,6 +70,18 @@ final class Verity_Storefront_Cart_Recovery {
 	const MAX_KEEP_VALUE = 500;
 
 	/**
+	 * What a kept click id or visitor id may hold: the URL-safe characters
+	 * those ids use (Google, Meta, Microsoft, TikTok, Pinterest, Verity).
+	 */
+	const KEEP_ID_VALUE = '/\A[A-Za-z0-9._~=-]{1,500}\z/';
+
+	/**
+	 * What a kept `utm_*` value may hold: letters, digits and the punctuation
+	 * campaign names use, a space included. Anything else drops the key.
+	 */
+	const KEEP_UTM_VALUE = '/\A[\p{L}\p{M}\p{N} ._~+:\/@,|()-]{1,500}\z/u';
+
+	/**
 	 * Whether the "Cart recovery link" switch is on.
 	 *
 	 * @var bool
@@ -86,7 +98,7 @@ final class Verity_Storefront_Cart_Recovery {
 	/**
 	 * The redirect (url) and the logger (message), as callables. The unit
 	 * tests pass stand-ins through use_io(): `wp_safe_redirect` + `exit` and
-	 * `error_log` cannot run there. Null: production's own.
+	 * the log cannot run there. Null: production's own.
 	 *
 	 * @var array{0: callable|null, 1: callable|null}
 	 */
@@ -270,16 +282,19 @@ final class Verity_Storefront_Cart_Recovery {
 
 	/**
 	 * The redirect target: the cart URL with only the QUERY_KEEP keys of the
-	 * request (string values, at most MAX_KEEP_VALUE characters). Pure.
+	 * request (already sanitized by request_query()). A value is kept only
+	 * when it matches the allowlist for its key: KEEP_UTM_VALUE for `utm_*`,
+	 * KEEP_ID_VALUE for the click ids and `vid`, at most MAX_KEEP_VALUE
+	 * bytes. A value that does not match is dropped, never repaired.
 	 *
 	 * @param string $cart_url wc_get_cart_url().
-	 * @param array  $query    The request's query ($_GET, unslashed).
+	 * @param array  $query    The request's query (request_query()).
 	 * @return string
 	 */
 	public static function target( $cart_url, array $query ) {
 		$keep = array();
 		foreach ( $query as $key => $value ) {
-			if ( is_string( $key ) && is_string( $value ) && 1 === preg_match( self::QUERY_KEEP, $key ) && strlen( $value ) <= self::MAX_KEEP_VALUE ) {
+			if ( is_string( $key ) && is_string( $value ) && 1 === preg_match( self::QUERY_KEEP, $key ) && strlen( $value ) <= self::MAX_KEEP_VALUE && self::keep_value( $key, $value ) ) {
 				$keep[] = rawurlencode( $key ) . '=' . rawurlencode( $value );
 			}
 		}
@@ -287,6 +302,18 @@ final class Verity_Storefront_Cart_Recovery {
 			return $cart_url;
 		}
 		return $cart_url . ( false === strpos( $cart_url, '?' ) ? '?' : '&' ) . implode( '&', $keep );
+	}
+
+	/**
+	 * Whether a kept key's value matches its allowlist.
+	 *
+	 * @param string $key   A QUERY_KEEP key.
+	 * @param string $value Its value.
+	 * @return bool
+	 */
+	private static function keep_value( $key, $value ) {
+		$pattern = 0 === stripos( $key, 'utm_' ) ? self::KEEP_UTM_VALUE : self::KEEP_ID_VALUE;
+		return 1 === preg_match( $pattern, $value );
 	}
 
 	// ---- the builder ----------------------------------------------------------
@@ -356,15 +383,12 @@ final class Verity_Storefront_Cart_Recovery {
 	public static function handle() {
 		// A link from a reminder e-mail cannot carry a nonce: every line is
 		// re-checked (part 2), and a payload only adds published, purchasable
-		// products to the visitor's own cart. Every value is validated where it
-		// is read: decode() for the payload, target() for the kept keys.
-		// phpcs:ignore WordPress.Security.NonceVerification.Recommended
+		// products to the visitor's own cart.
+		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- an e-mailed link, like WooCommerce's own ?add-to-cart=; every line is re-checked.
 		if ( ! isset( $_GET[ self::QUERY_ARG ] ) ) {
 			return;
 		}
-		// phpcs:ignore WordPress.Security.NonceVerification.Recommended, WordPress.Security.ValidatedSanitizedInput.InputNotSanitized
-		$query = wp_unslash( $_GET );
-		$query = is_array( $query ) ? $query : array();
+		$query = self::request_query();
 		try {
 			if ( ! function_exists( 'WC' ) || ! function_exists( 'wc_get_cart_url' ) || ! Verity_Storefront_Cart_Events::send_no_store() ) {
 				return;
@@ -380,6 +404,31 @@ final class Verity_Storefront_Cart_Recovery {
 		} catch ( \Throwable $e ) {
 			self::log( $e );
 		}
+	}
+
+	/**
+	 * The request values this handler uses, sanitized as they are read: the
+	 * payload (QUERY_ARG) and the QUERY_KEEP keys, each a string through
+	 * sanitize_text_field(). Every other key, and every non-string value, is
+	 * never read. decode() then validates the payload and target() each kept
+	 * value against its allowlist.
+	 *
+	 * @return array<string, string>
+	 */
+	private static function request_query() {
+		$query = array();
+		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- see handle(); only the keys are read here.
+		foreach ( array_keys( $_GET ) as $key ) {
+			if ( ! is_string( $key ) || ( self::QUERY_ARG !== $key && 1 !== preg_match( self::QUERY_KEEP, $key ) ) ) {
+				continue;
+			}
+			// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- see handle().
+			if ( isset( $_GET[ $key ] ) && is_string( $_GET[ $key ] ) ) {
+				// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- see handle().
+				$query[ $key ] = sanitize_text_field( wp_unslash( $_GET[ $key ] ) );
+			}
+		}
+		return $query;
 	}
 
 	/**
@@ -543,8 +592,7 @@ final class Verity_Storefront_Cart_Recovery {
 			call_user_func( self::$io[1], $line );
 			return;
 		}
-		// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log -- class name only, no payload or cart value.
-		error_log( $line );
+		Verity_Storefront_Log::error( $line );
 	}
 
 	/**
