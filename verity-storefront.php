@@ -1,8 +1,9 @@
 <?php
 /**
  * Plugin Name:          Verity
+ * Plugin URI:           https://ask-verity.com/integrations/woocommerce
  * Description:          Adds the Verity Pixel, site search and website chat tags to your store. Nothing loads until you enter a site key and switch a feature on.
- * Version:              0.3.0
+ * Version:              0.5.0
  * Requires at least:    6.5
  * Requires PHP:         7.4
  * WC requires at least: 9.0
@@ -26,7 +27,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
 
-define( 'VERITY_STOREFRONT_VERSION', '0.3.0' );
+define( 'VERITY_STOREFRONT_VERSION', '0.5.0' );
 define( 'VERITY_STOREFRONT_FILE', __FILE__ );
 define( 'VERITY_STOREFRONT_DIR', plugin_dir_path( __FILE__ ) );
 define( 'VERITY_STOREFRONT_MIN_PHP', '7.4' );
@@ -106,6 +107,7 @@ Verity_Storefront_Conversions_Settings::init();
 // added only while "Send shop events" is on and the Pixel tag can render.
 require_once VERITY_STOREFRONT_DIR . 'includes/cart-events/class-cart-events-settings.php';
 require_once VERITY_STOREFRONT_DIR . 'includes/cart-events/class-cart-events-builder.php';
+require_once VERITY_STOREFRONT_DIR . 'includes/cart-events/class-product-category.php';
 require_once VERITY_STOREFRONT_DIR . 'includes/cart-events/class-cart-events-queue.php';
 require_once VERITY_STOREFRONT_DIR . 'includes/cart-events/class-cart-snapshot.php';
 require_once VERITY_STOREFRONT_DIR . 'includes/cart-events/class-cart-recovery.php';
@@ -126,6 +128,15 @@ Verity_Storefront_Cart_Events::init(
 Verity_Storefront_Identify::init(
 	Verity_Storefront_Cart_Events::should_run( Verity_Storefront_Settings::get_options(), Verity_Storefront_Cart_Events_Settings::enabled() )
 	&& Verity_Storefront_Cart_Events_Settings::identify()
+);
+
+// The visitor id cookie (plan 2026-12-12): the Pixel asks this store to set
+// `_vrt_id` from the server after consent, through one wc-ajax POST. Hooked
+// under the same condition the Pixel tag renders under; without WooCommerce
+// the action never fires and the tag names no endpoint.
+require_once VERITY_STOREFRONT_DIR . 'includes/class-visitor-cookie.php';
+Verity_Storefront_Visitor_Cookie::init(
+	Verity_Storefront_Cart_Events::should_run( Verity_Storefront_Settings::get_options(), true )
 );
 
 // Server-side conversions (a WooCommerce module): its checkout hooks are

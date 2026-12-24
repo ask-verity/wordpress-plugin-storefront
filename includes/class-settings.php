@@ -41,7 +41,7 @@ final class Verity_Storefront_Settings {
 	const CAPABILITY = 'manage_options';
 
 	/** The on/off switches (checkboxes). */
-	const SWITCHES = array( 'search_enabled', 'pixel_enabled', 'chat_enabled' );
+	const SWITCHES = array( 'search_enabled', 'pixel_enabled', 'meta_isolate', 'meta_customer_id', 'chat_enabled' );
 
 	/** Text fields that may be emptied, with the validator each value must pass. */
 	const TEXT_FIELDS = array(
@@ -83,6 +83,10 @@ final class Verity_Storefront_Settings {
 			'onetrust_marketing' => '',
 			'pinterest_tag_id'   => '',
 			'meta_pixel_id'      => '',
+			// On: the Pixel loads its own copy of Meta's script (ADR-0790).
+			'meta_isolate'       => true,
+			// Off: the Meta pixel never gets the logged-in customer's id.
+			'meta_customer_id'   => false,
 			'ga4_measurement_id' => '',
 			'chat_enabled'       => false,
 			'environment'        => 'production',
@@ -266,6 +270,8 @@ final class Verity_Storefront_Settings {
 			'onetrust_marketing' => __( 'OneTrust marketing group', 'verity' ),
 			'pinterest_tag_id'   => __( 'Pinterest Tag ID', 'verity' ),
 			'meta_pixel_id'      => __( 'Meta Pixel ID', 'verity' ),
+			'meta_isolate'       => __( 'Run next to another Meta pixel', 'verity' ),
+			'meta_customer_id'   => __( 'Send the customer ID to Meta', 'verity' ),
 			'ga4_measurement_id' => __( 'GA4 measurement ID', 'verity' ),
 			'search_enabled'     => __( 'Site search', 'verity' ),
 			'search_selector'    => __( 'Search field selector', 'verity' ),
@@ -321,6 +327,8 @@ final class Verity_Storefront_Settings {
 		self::add_field( 'onetrust_marketing', 'verity_storefront_pixel', 'text' );
 		self::add_field( 'pinterest_tag_id', 'verity_storefront_pixel', 'text' );
 		self::add_field( 'meta_pixel_id', 'verity_storefront_pixel', 'text' );
+		self::add_field( 'meta_isolate', 'verity_storefront_pixel', 'checkbox' );
+		self::add_field( 'meta_customer_id', 'verity_storefront_pixel', 'checkbox' );
 		self::add_field( 'ga4_measurement_id', 'verity_storefront_pixel', 'text' );
 
 		add_settings_section(
@@ -399,6 +407,11 @@ final class Verity_Storefront_Settings {
 					checked( true, (bool) $options[ $key ], false ),
 					esc_html__( 'Enabled', 'verity' )
 				);
+				if ( 'meta_isolate' === $key ) {
+					self::render_help( __( 'Must match "Run next to another Meta pixel" on your Meta destination in Verity. On: the Pixel loads its own copy of Meta\'s script and works next to any other Meta pixel. Off: it loads Meta\'s own script; only for a site where this is the only Meta pixel.', 'verity' ) );
+				} elseif ( 'meta_customer_id' === $key ) {
+					self::render_help( __( 'Off by default. When on, the Meta pixel gets the ID of a logged-in customer, so Meta can match more orders. It needs "Send orders server-side" to be on. Use the same choice as for your Meta destination, under Customer data.', 'verity' ) );
+				}
 				break;
 
 			case 'consent_mode':
@@ -470,8 +483,9 @@ final class Verity_Storefront_Settings {
 			case 'onetrust_marketing':
 				return __( 'Optional. Only if you use OneTrust; must equal the group in your Pixel settings in Verity.', 'verity' );
 			case 'pinterest_tag_id':
-			case 'meta_pixel_id':
 				return __( 'Optional. Must equal the value in your Pixel settings in Verity. The Pixel loads this tag only after marketing consent.', 'verity' );
+			case 'meta_pixel_id':
+				return __( 'Optional. Must equal the pixel ID of your Meta destination in Verity. The Pixel loads this tag only after marketing consent.', 'verity' );
 			case 'ga4_measurement_id':
 				return __( 'Optional. Must equal the value in your Pixel settings in Verity. The Pixel loads no Google script for it.', 'verity' );
 			default:

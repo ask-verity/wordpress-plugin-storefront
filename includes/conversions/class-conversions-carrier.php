@@ -56,8 +56,8 @@ final class Verity_Storefront_Conversions_Carrier {
 	 * FBP_PATTERN of api/constants/conversions.py). Cleared next to `m0`.
 	 */
 	const CLICK_IDS = array(
-		'_vrt_fbc'     => '/\Afb\.1\.[0-9]{10,13}\.[A-Za-z0-9_-]{8,255}[A-Za-z0-9_-]{0,245}\z/',
-		'_vrt_fbp'     => '/\Afb\.[0-9]\.[0-9]{10,13}\.[0-9]{5,25}\z/',
+		'_vrt_fbc'     => '/\Afb\.1\.[0-9]{10,13}\.[A-Za-z0-9_-]{8,255}[A-Za-z0-9_-]{0,245}(\.[A-Za-z0-9_-]{1,64})?\z/',
+		'_vrt_fbp'     => '/\Afb\.[0-9]\.[0-9]{10,13}\.[0-9]{5,25}(\.[A-Za-z0-9_-]{1,64})?\z/',
 		'_vrt_gclid'   => '/\A[A-Za-z0-9_\-]{10,200}\z/',
 		'_vrt_gbraid'  => '/\A[A-Za-z0-9_\-]{10,200}\z/',
 		'_vrt_wbraid'  => '/\A[A-Za-z0-9_\-]{10,200}\z/',
@@ -66,10 +66,14 @@ final class Verity_Storefront_Conversions_Carrier {
 		'_vrt_epik'    => '/\A[A-Za-z0-9._~=\-]{20,512}\z/',
 	);
 
-	/** The GA ids (attributes.py `_GA_ID_ATTRIBUTES`). Kept only next to `a1`. */
+	/**
+	 * The GA ids (attributes.py `_GA_ID_ATTRIBUTES`). Kept only next to `a1`.
+	 * `_vrt_gasid` holds one `<stream>.<session>` pair per GA4 stream of the
+	 * store, at most four, `,`-separated (backend plan 2026-11-24 step 5).
+	 */
 	const GA_IDS = array(
 		'_vrt_gacid' => '/\A[0-9]{1,20}\.[0-9]{1,20}\z/',
-		'_vrt_gasid' => '/\AG-[A-Z0-9]{4,16}\.[0-9]{1,20}\z/',
+		'_vrt_gasid' => '/\AG-[A-Z0-9]{4,16}\.[0-9]{1,20}(?:,G-[A-Z0-9]{4,16}\.[0-9]{1,20}){0,3}\z/',
 	);
 
 	/**

@@ -28,6 +28,12 @@ final class Verity_Storefront_Cart_Events_Builder {
 	/** The WooCommerce Facebook plugin's catalogue id prefix (content_ids.py). */
 	const WC_POST_ID_PREFIX = 'wc_post_id_';
 
+	/** An item's category path and variant: at most this many characters (collect's cap). */
+	const MAX_LABEL = 128;
+
+	/** Between the levels of a category path ("Clothing > Shirts"). */
+	const PATH_SEPARATOR = ' > ';
+
 	/** JSON flags for anything printed into a script or a fragment. */
 	const JSON_FLAGS = JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT;
 
@@ -38,7 +44,7 @@ final class Verity_Storefront_Cart_Events_Builder {
 	 * @param mixed $currency       ISO 4217 code (three capitals).
 	 * @param mixed $decimals       wc_get_price_decimals().
 	 * @param mixed $format         Product id format for `content_id`.
-	 * @param array $lines          Lines: product_id, variation_id, sku, name, price, quantity.
+	 * @param array $lines          Lines: product_id, variation_id, sku, name, price, quantity, and optional category, variant.
 	 * @param mixed $transaction_id Purchase only: the order id.
 	 * @param mixed $value          Purchase only: the order total.
 	 * @return array<string, mixed>|null
@@ -109,6 +115,14 @@ final class Verity_Storefront_Cart_Events_Builder {
 		if ( isset( $line['name'] ) && is_string( $line['name'] ) && '' !== $line['name'] ) {
 			$item['item_name'] = $line['name'];
 		}
+		foreach ( array(
+			'category' => 'item_category',
+			'variant'  => 'item_variant',
+		) as $from => $to ) {
+			if ( isset( $line[ $from ] ) && is_string( $line[ $from ] ) && '' !== $line[ $from ] ) {
+				$item[ $to ] = $line[ $from ];
+			}
+		}
 		$item['price']    = round( (float) $price, $decimals );
 		$item['quantity'] = $quantity;
 		$content_id       = self::content_id( $item_id, isset( $line['sku'] ) ? $line['sku'] : null, $format );
@@ -116,6 +130,61 @@ final class Verity_Storefront_Cart_Events_Builder {
 			$item['content_id'] = $content_id;
 		}
 		return $item;
+	}
+
+	/**
+	 * A category path from its levels, root first: each level without
+	 * control characters and trimmed (an empty level is skipped), joined
+	 * with " > ". Over 128 characters, levels are dropped from the leaf end
+	 * until it fits, so a `prefix` filter on the root still matches; a root
+	 * alone over 128 is cut at 128. Null when nothing is left. Characters,
+	 * not bytes, and no mbstring (the plugin runs without it).
+	 *
+	 * @param array $levels Level names, root first.
+	 * @return string|null
+	 */
+	public static function path( array $levels ) {
+		$kept = array();
+		foreach ( $levels as $level ) {
+			if ( ! is_string( $level ) ) {
+				return null;
+			}
+			$level = preg_replace( '/[\x{0}-\x{1F}\x{7F}-\x{9F}]/u', '', $level );
+			if ( ! is_string( $level ) ) {
+				return null; // Not UTF-8.
+			}
+			$level = trim( $level );
+			if ( '' !== $level ) {
+				$kept[] = $level;
+			}
+		}
+		$depth  = count( $kept );
+		$path   = implode( self::PATH_SEPARATOR, $kept );
+		$length = self::length( $path );
+		while ( $depth > 1 && $length > self::MAX_LABEL ) {
+			array_pop( $kept );
+			--$depth;
+			$path   = implode( self::PATH_SEPARATOR, $kept );
+			$length = self::length( $path );
+		}
+		if ( 0 === $depth ) {
+			return null;
+		}
+		if ( $length > self::MAX_LABEL && 1 === preg_match( '/\A.{0,' . self::MAX_LABEL . '}/su', $path, $cut ) ) {
+			$path = rtrim( $cut[0] );
+		}
+		return '' === $path ? null : $path;
+	}
+
+	/**
+	 * The number of characters of a UTF-8 string.
+	 *
+	 * @param string $text The text.
+	 * @return int
+	 */
+	private static function length( $text ) {
+		$count = preg_match_all( '/./su', $text );
+		return is_int( $count ) ? $count : strlen( $text );
 	}
 
 	/**

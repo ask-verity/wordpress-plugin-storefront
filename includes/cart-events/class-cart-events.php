@@ -57,6 +57,8 @@ defined( 'ABSPATH' ) || exit;
  * logged once per request, class name only.
  *
  * No outbound request, no REST route, no AJAX action, no table, no cron.
+ * (The plugin's one AJAX action, `wc-ajax=vrt_visitor`, is the visitor
+ * cookie's, Verity_Storefront_Visitor_Cookie, not this module's.)
  */
 final class Verity_Storefront_Cart_Events {
 
@@ -188,6 +190,7 @@ final class Verity_Storefront_Cart_Events {
 		self::$logged        = false;
 		self::$http          = array( 'headers_sent', 'header', null );
 		Verity_Storefront_Cart_Events_Queue::reset();
+		Verity_Storefront_Product_Category::reset();
 	}
 
 	/**
@@ -374,8 +377,9 @@ final class Verity_Storefront_Cart_Events {
 
 	/**
 	 * A builder line from a cart item: ids, SKU, name (tags stripped,
-	 * entities decoded) and the unit price ex tax at capture
-	 * (`wc_get_price_excluding_tax`, ADR-0641 §7).
+	 * entities decoded), the unit price ex tax at capture
+	 * (`wc_get_price_excluding_tax`, ADR-0641 §7), the parent product's
+	 * category path and, for a variation, its variant.
 	 *
 	 * @param array $item A cart item (product_id, variation_id, data).
 	 * @return array|null
@@ -385,14 +389,18 @@ final class Verity_Storefront_Cart_Events {
 		if ( ! is_object( $product ) || ! method_exists( $product, 'get_name' ) || ! method_exists( $product, 'get_sku' ) ) {
 			return null;
 		}
-		$price = function_exists( 'wc_get_price_excluding_tax' ) ? wc_get_price_excluding_tax( $product ) : null;
-		$sku   = $product->get_sku();
+		$price     = function_exists( 'wc_get_price_excluding_tax' ) ? wc_get_price_excluding_tax( $product ) : null;
+		$sku       = $product->get_sku();
+		$parent    = isset( $item['product_id'] ) && is_numeric( $item['product_id'] ) ? (int) $item['product_id'] : 0;
+		$variation = isset( $item['variation_id'] ) && is_numeric( $item['variation_id'] ) ? (int) $item['variation_id'] : 0;
 		return array(
-			'product_id'   => isset( $item['product_id'] ) && is_numeric( $item['product_id'] ) ? (int) $item['product_id'] : 0,
-			'variation_id' => isset( $item['variation_id'] ) && is_numeric( $item['variation_id'] ) ? (int) $item['variation_id'] : 0,
+			'product_id'   => $parent,
+			'variation_id' => $variation,
 			'sku'          => is_string( $sku ) ? $sku : '',
 			'name'         => self::name( $product->get_name() ),
 			'price'        => is_numeric( $price ) ? (float) $price : null,
+			'category'     => Verity_Storefront_Product_Category::of( $parent ),
+			'variant'      => $variation > 0 ? Verity_Storefront_Product_Category::variant( $product ) : null,
 		);
 	}
 
@@ -497,6 +505,7 @@ final class Verity_Storefront_Cart_Events {
 			'name'         => self::name( $product->get_name() ),
 			'price'        => is_numeric( $price ) ? (float) $price : null,
 			'quantity'     => 1,
+			'category'     => Verity_Storefront_Product_Category::of( (int) $product->get_id() ),
 		);
 	}
 

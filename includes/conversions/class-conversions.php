@@ -292,8 +292,9 @@ final class Verity_Storefront_Conversions {
 	/**
 	 * The order's product lines as builder lines: the variation id else the
 	 * product id, the SKU, the name, the unit price ex tax before discount
-	 * (line subtotal / quantity, as woo_order.py sends it server-side) and
-	 * the quantity.
+	 * (line subtotal / quantity, as woo_order.py sends it server-side), the
+	 * quantity, the parent product's category path and, for a variation that
+	 * still exists, its variant.
 	 *
 	 * @param object $order The order (WC_Order).
 	 * @return array<int, array<string, mixed>>
@@ -312,13 +313,17 @@ final class Verity_Storefront_Conversions {
 			$subtotal = $item->get_subtotal();
 			$product  = method_exists( $item, 'get_product' ) ? $item->get_product() : null;
 			$sku      = is_object( $product ) && method_exists( $product, 'get_sku' ) ? $product->get_sku() : '';
+			$parent   = (int) $item->get_product_id();
+			$vid      = method_exists( $item, 'get_variation_id' ) ? (int) $item->get_variation_id() : 0;
 			$lines[]  = array(
-				'product_id'   => (int) $item->get_product_id(),
-				'variation_id' => method_exists( $item, 'get_variation_id' ) ? (int) $item->get_variation_id() : 0,
+				'product_id'   => $parent,
+				'variation_id' => $vid,
 				'sku'          => is_string( $sku ) ? $sku : '',
 				'name'         => Verity_Storefront_Cart_Events::name( method_exists( $item, 'get_name' ) ? $item->get_name() : '' ),
 				'price'        => ( $quantity > 0 && is_numeric( $subtotal ) ) ? (float) $subtotal / $quantity : null,
 				'quantity'     => $quantity,
+				'category'     => Verity_Storefront_Product_Category::of( $parent ),
+				'variant'      => $vid > 0 ? Verity_Storefront_Product_Category::variant( $product ) : null,
 			);
 		}
 		return $lines;

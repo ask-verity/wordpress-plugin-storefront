@@ -32,6 +32,20 @@ final class Verity_Storefront_Tag_Attributes {
 	const PIXEL_STUB = 'window.vrt=window.vrt||function(){(vrt.q=vrt.q||[]).push(arguments)};';
 
 	/**
+	 * The early-hide stub of a code experiment (plan 2026-12-10 code
+	 * experiments, E4; ADR-0688 decision 9), the script body only: printed
+	 * inline before the Pixel's queue stub, as the Shopify app embed does.
+	 * It is packages/onsite-renderer/stub/hide.html between `<script>` and
+	 * `</script>`, byte for byte (pinned by tests/TagsTest.php; run in
+	 * packages/onsite-renderer/test/stub.test.ts), and the same on every
+	 * site. Only while the `_vrt_id` cookie exists it reads the visitor's own
+	 * `_vrt_cx` cache, re-checks every selector, hides the valid ones through
+	 * CSSOM for every arm alike and shows them again on `vrt:cx` or after
+	 * 1,000 ms. It fetches and sends nothing; no cache, it does nothing.
+	 */
+	const HIDE_STUB = '(function(w,d){var s,k=[],f=function(){try{w.removeEventListener("vrt:cx",g);s.parentNode&&s.parentNode.removeChild(s)}catch(x){}},g=function(e){try{for(var i=k.length;i--;)k[i]===e.detail&&(s.sheet.deleteRule(i),k.splice(i,1));k.length||f()}catch(x){f()}};try{if(!/(^|; *)_vrt_id=/.test(d.cookie))return;var c=JSON.parse(w.localStorage.getItem("_vrt_cx")),r=[],n,h,j,t,u;if(!c||typeof c!="object"||Array.isArray(c))return;for(n in c){h=c[n]&&c[n].hide;if(!Array.isArray(h)||h.length>5)return;for(j=0;h.length>j;j++){t=h[j];if(typeof t!="string"||t.length>80||j>h.indexOf(t)||(u=t.split(/ *> *| +/)).some(function(p){return!/^(?=.)(?:[A-Za-z][A-Za-z0-9-]*)?(?:[#.]-?[A-Za-z_][A-Za-z0-9_-]*)*$/.test(p)})||/^(html|body|main)([#.]|$)/i.test(u[u.length-1]))return;r.push([n,t])}}if(!r.length)return;s=d.createElement("style");d.head.appendChild(s);for(j=0;r.length>j;j++)s.sheet.insertRule(r[j][1]+"{opacity:0!important}",j),k.push(r[j][0]);w.addEventListener("vrt:cx",g);setTimeout(f,1e3)}catch(x){s&&f()}})(window,document)';
+
+	/**
 	 * The Pixel tag's attributes, in render order (sites.py SNIPPET_ATTRIBUTE_NAMES).
 	 */
 	const PIXEL_ATTRIBUTE_NAMES = array(
@@ -42,8 +56,17 @@ final class Verity_Storefront_Tag_Attributes {
 		'data-onetrust-marketing',
 		'data-pinterest-tag',
 		'data-meta-pixel',
+		'data-meta-original',
+		'data-meta-customer-id',
 		'data-ga4-measurement-id',
+		'data-tool-capture',
 	);
+
+	/**
+	 * The one value of `data-tool-capture` (sites.py TOOL_CAPTURE_VALUE): the
+	 * Pixel then records a testing tool's arm (ADR-0710).
+	 */
+	const PIXEL_TOOL_CAPTURE_VALUE = '1';
 
 	/**
 	 * The Pixel attributes only this plugin renders, after the builder's
@@ -54,7 +77,9 @@ final class Verity_Storefront_Tag_Attributes {
 	 * `data-commerce-events` makes this plugin the page's one commerce source
 	 * (ADR-0641), and `data-identify-checkout` makes wc1.js identify the
 	 * address typed in the checkout e-mail field (plan 2026-12-07 the
-	 * WordPress plugin feeds the abandoned-cart journey, part 6). No Verity
+	 * WordPress plugin feeds the abandoned-cart journey, part 6), and
+	 * `data-server-cookie` names the sync endpoint through which this store
+	 * sets the visitor id cookie (plan 2026-12-12). No Verity
 	 * backend knows the visitor or the store's checkout, so the builder never
 	 * emits them and no setting can name them.
 	 */
@@ -63,6 +88,7 @@ final class Verity_Storefront_Tag_Attributes {
 		'data-meta-external-id',
 		'data-commerce-events',
 		'data-identify-checkout',
+		'data-server-cookie',
 	);
 
 	/**
@@ -81,6 +107,23 @@ final class Verity_Storefront_Tag_Attributes {
 		'woocommerce',
 		'woocommerce-purchase',
 	);
+
+	/**
+	 * The attribute that keeps customer custom code off a page (ADR-0688,
+	 * plan 2026-12-09 onsite custom code, D6). Its value is a space-separated
+	 * list of the reasons in NO_CODE_REASONS, in that order; the Pixel loader
+	 * treats any non-empty value as "load no custom code and no preview here".
+	 * Not a Verity builder attribute (sites.py never emits it): only the
+	 * server knows the page is a checkout or the visitor an editor.
+	 */
+	const PIXEL_NO_CODE_ATTRIBUTE_NAME = 'data-vrt-no-code';
+
+	/**
+	 * The reasons `data-vrt-no-code` lists, in render order: `checkout` on a
+	 * WooCommerce checkout, payment, order-received or account page;
+	 * `privileged` for a signed-in user who can edit posts.
+	 */
+	const PIXEL_NO_CODE_REASONS = array( 'checkout', 'privileged' );
 
 	/** The `data-platform` value the Pixel switches the carrier on for. */
 	const PIXEL_PLATFORM = 'woocommerce';
@@ -111,6 +154,19 @@ final class Verity_Storefront_Tag_Attributes {
 	 * The REST root the loader assumes when the tag names none.
 	 */
 	const DEFAULT_WP_ROOT = '/wp-json/';
+
+	/**
+	 * The value when it is a same-origin path the Pixel accepts for
+	 * `data-server-cookie` (index.ts serverCookie; the `attribute` rows of
+	 * server_cookie_vectors.json): a leading `/` not followed by `/` or `\`,
+	 * which a browser would read as another host. Else null.
+	 *
+	 * @param mixed $value A candidate path.
+	 * @return string|null
+	 */
+	public static function server_cookie_path( $value ) {
+		return is_string( $value ) && 1 === preg_match( '#^/(?![/\\\\])#', $value ) ? $value : null;
+	}
 
 	/**
 	 * Attributes that keep JS-optimisation plugins off our tags (measured in
@@ -185,6 +241,14 @@ final class Verity_Storefront_Tag_Attributes {
 	 * in Verity) and Meta only with `$meta_pixel` as well (a Meta destination
 	 * uses the pixel); an id is shape-checked only when it would render, as in
 	 * sites.py. The GA4 measurement id renders whenever it is set.
+	 * `data-tool-capture="1"` renders last, only with `$tool_capture` (the
+	 * account's `pixel_tool_capture` flag in Verity). `data-meta-original="1"`
+	 * renders right after `data-meta-pixel`, only with it and `$meta_original`
+	 * (the Meta destination's "Run next to another Meta pixel" off: the Pixel
+	 * then loads Meta's original script). `data-meta-customer-id="1"` renders
+	 * after those, only with `data-meta-pixel` and `$meta_customer_id` (the
+	 * merchant sends the customer id to Meta): without it the Pixel never reads
+	 * `data-meta-external-id`.
 	 *
 	 * @param string $site_key      Pixel site key.
 	 * @param string $consent_mode  auto|manual.
@@ -196,9 +260,12 @@ final class Verity_Storefront_Tag_Attributes {
 	 * @param string $ga4_id        GA4 measurement id or ''.
 	 * @param bool   $vendor_tags   Whether the ad tags render at all.
 	 * @param bool   $meta_pixel    Whether the Meta Pixel renders.
+	 * @param bool   $tool_capture  Whether the Pixel records a testing tool's arm.
+	 * @param bool   $meta_original Whether the Meta Pixel loads Meta's original script.
+	 * @param bool   $meta_customer_id Whether the Meta Pixel may get a logged-in customer's id.
 	 * @return array<int, array{0: string, 1: string}>|null
 	 */
-	public static function pixel( $site_key, $consent_mode, $purpose, $ot_analytics, $ot_marketing, $pinterest_tag, $meta_pixel_id, $ga4_id, $vendor_tags, $meta_pixel ) {
+	public static function pixel( $site_key, $consent_mode, $purpose, $ot_analytics, $ot_marketing, $pinterest_tag, $meta_pixel_id, $ga4_id, $vendor_tags, $meta_pixel, $tool_capture = false, $meta_original = false, $meta_customer_id = false ) {
 		if ( null === Verity_Storefront_Validation::site_key( $site_key ) ) {
 			return null;
 		}
@@ -234,12 +301,21 @@ final class Verity_Storefront_Tag_Attributes {
 				return null;
 			}
 			$attrs[] = array( 'data-meta-pixel', $meta_pixel_id );
+			if ( true === $meta_original ) {
+				$attrs[] = array( 'data-meta-original', '1' );
+			}
+			if ( true === $meta_customer_id ) {
+				$attrs[] = array( 'data-meta-customer-id', '1' );
+			}
 		}
 		if ( '' !== (string) $ga4_id ) {
 			if ( null === Verity_Storefront_Validation::ga4_measurement_id( $ga4_id ) ) {
 				return null;
 			}
 			$attrs[] = array( 'data-ga4-measurement-id', $ga4_id );
+		}
+		if ( true === $tool_capture ) {
+			$attrs[] = array( 'data-tool-capture', self::PIXEL_TOOL_CAPTURE_VALUE );
 		}
 		return self::closed( $attrs, self::PIXEL_ATTRIBUTE_NAMES );
 	}
@@ -251,8 +327,8 @@ final class Verity_Storefront_Tag_Attributes {
 	 * With "Send orders server-side" on, on a WooCommerce store:
 	 * `data-platform="woocommerce"` always, and `data-meta-external-id` only
 	 * for a logged-in customer (`$customer_id` > 0) on a tag that carries
-	 * `data-meta-pixel` (our Meta tag fires), as the Shopify theme embed
-	 * renders it. The value is the bare customer id as a decimal string: the
+	 * `data-meta-customer-id` (our Meta tag fires and the merchant sends the
+	 * customer id to Meta; pixel() renders it only next to `data-meta-pixel`). The value is the bare customer id as a decimal string: the
 	 * Pixel accepts only digits there and Meta's fbevents sends sha256 of the
 	 * string, which is the digest Verity's server-side leg sends for the
 	 * order's `customer_id` (meta_external_id_vectors.json). A guest has none.
@@ -265,31 +341,38 @@ final class Verity_Storefront_Tag_Attributes {
 	 * wc1.js, which reads the field, loads only on such a page. The same on
 	 * every page, so a cached page stays the same for every visitor.
 	 *
+	 * Last, independently of both switches, `data-server-cookie` with the
+	 * shop's sync endpoint (`$server_cookie`, Verity_Storefront_Visitor_Cookie,
+	 * plan 2026-12-12 the shop sets the visitor id as a server cookie) when it
+	 * passes server_cookie_path(); null or another value renders none.
+	 *
 	 * @param array<int, array{0: string, 1: string}>|null $attrs           The Pixel list (pixel()), or null.
 	 * @param bool                                         $woocommerce     Whether WooCommerce is active.
 	 * @param bool                                         $conversions     Whether "Send orders server-side" is on.
 	 * @param int                                          $customer_id     The logged-in user id, 0 for a guest.
 	 * @param string|null                                  $commerce_events The `data-commerce-events` value, or null.
 	 * @param bool                                         $identify_checkout Whether "Identify shoppers by e-mail" is on.
+	 * @param string|null                                  $server_cookie   The sync endpoint path, or null.
 	 * @return array<int, array{0: string, 1: string}>|null
 	 */
-	public static function pixel_woocommerce( $attrs, $woocommerce, $conversions, $customer_id, $commerce_events = null, $identify_checkout = false ) {
+	public static function pixel_woocommerce( $attrs, $woocommerce, $conversions, $customer_id, $commerce_events = null, $identify_checkout = false, $server_cookie = null ) {
 		if ( null === $attrs || true !== $woocommerce ) {
 			return $attrs;
 		}
 		$events = in_array( $commerce_events, self::PIXEL_COMMERCE_EVENTS_VALUES, true );
-		if ( true !== $conversions && ! $events ) {
+		$server = self::server_cookie_path( $server_cookie );
+		if ( true !== $conversions && ! $events && null === $server ) {
 			return $attrs;
 		}
 		if ( true === $conversions ) {
-			$meta = false;
+			$send_customer_id = false;
 			foreach ( $attrs as $pair ) {
-				if ( 'data-meta-pixel' === $pair[0] ) {
-					$meta = true;
+				if ( 'data-meta-customer-id' === $pair[0] ) {
+					$send_customer_id = true;
 				}
 			}
 			$attrs[] = array( 'data-platform', self::PIXEL_PLATFORM );
-			if ( $meta && is_int( $customer_id ) && $customer_id > 0 ) {
+			if ( $send_customer_id && is_int( $customer_id ) && $customer_id > 0 ) {
 				$attrs[] = array( 'data-meta-external-id', (string) $customer_id );
 			}
 		}
@@ -299,7 +382,40 @@ final class Verity_Storefront_Tag_Attributes {
 				$attrs[] = array( 'data-identify-checkout', self::PIXEL_IDENTIFY_CHECKOUT_VALUE );
 			}
 		}
+		if ( null !== $server ) {
+			$attrs[] = array( 'data-server-cookie', $server );
+		}
 		return self::closed( $attrs, array_merge( self::PIXEL_ATTRIBUTE_NAMES, self::PIXEL_WOOCOMMERCE_ATTRIBUTE_NAMES ) );
+	}
+
+	/**
+	 * The Pixel attributes with `data-vrt-no-code` appended last when a
+	 * reason holds, or the list unchanged (null stays null).
+	 *
+	 * The value lists the reasons that hold, space-separated in the order of
+	 * PIXEL_NO_CODE_REASONS: `checkout`, `privileged` or `checkout privileged`.
+	 *
+	 * @param array<int, array{0: string, 1: string}>|null $attrs      The Pixel list, or null.
+	 * @param bool                                         $checkout   A checkout, payment or account page.
+	 * @param bool                                         $privileged A signed-in user who can edit posts.
+	 * @return array<int, array{0: string, 1: string}>|null
+	 */
+	public static function pixel_no_code( $attrs, $checkout, $privileged ) {
+		if ( null === $attrs ) {
+			return null;
+		}
+		$reasons = array();
+		if ( true === $checkout ) {
+			$reasons[] = 'checkout';
+		}
+		if ( true === $privileged ) {
+			$reasons[] = 'privileged';
+		}
+		if ( array() === $reasons ) {
+			return $attrs;
+		}
+		$attrs[] = array( self::PIXEL_NO_CODE_ATTRIBUTE_NAME, implode( ' ', $reasons ) );
+		return self::closed( $attrs, array_merge( self::PIXEL_ATTRIBUTE_NAMES, self::PIXEL_WOOCOMMERCE_ATTRIBUTE_NAMES, array( self::PIXEL_NO_CODE_ATTRIBUTE_NAME ) ) );
 	}
 
 	/**

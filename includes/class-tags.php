@@ -16,10 +16,19 @@ defined( 'ABSPATH' ) || exit;
  * Every attribute is identical for every visitor (no cookie or request value
  * is read), so a full-page cache is safe. The one exception is
  * `data-meta-external-id`, rendered only for a logged-in customer with
- * server-side conversions on; WordPress page caches do not serve pages to
+ * server-side conversions and `meta_customer_id` on; WordPress page caches do not serve pages to
  * logged-in users. `data-commerce-events` follows a site setting, the same
  * for every visitor, except on an order-received page (per visitor and
- * uncached) where the plugin prints the purchase.
+ * uncached) where the plugin prints the purchase. `data-vrt-no-code`
+ * (custom code stays off, ADR-0688 D6) differs per page or visitor only
+ * where no page cache serves the HTML: WooCommerce marks its checkout and
+ * account pages uncacheable, and page caches skip logged-in users.
+ *
+ * The code-experiment early-hide stub (HIDE_STUB, before the Pixel's queue
+ * stub) is static and identical for every visitor: it holds no setting or
+ * request value and reads only the visitor's own `_vrt_id` cookie and
+ * `_vrt_cx` localStorage, in the browser. It is left out exactly where
+ * `data-vrt-no-code` is printed, so it follows the same cache reasoning.
  */
 final class Verity_Storefront_Tags {
 
@@ -77,7 +86,43 @@ final class Verity_Storefront_Tags {
 			'customer_id'          => $woo ? self::customer_id() : 0,
 			'commerce_events'      => $woo ? self::commerce_events() : null,
 			'identify_checkout'    => $woo && class_exists( 'Verity_Storefront_Cart_Events_Settings' ) && Verity_Storefront_Cart_Events_Settings::identify(),
+			'server_cookie'        => ( $woo && class_exists( 'Verity_Storefront_Visitor_Cookie' ) ) ? Verity_Storefront_Visitor_Cookie::endpoint() : null,
+			'no_code_checkout'     => $woo && self::is_no_code_page(),
+			'no_code_privileged'   => self::is_privileged(),
 		);
+	}
+
+	/**
+	 * Whether this is a page customer custom code must never run on
+	 * (ADR-0688 D6): the checkout (which includes the order-pay and
+	 * order-received endpoints) or a My account page. The endpoints are
+	 * asked by name as well, so a theme that moves them off the checkout page
+	 * keeps the flag.
+	 *
+	 * @return bool
+	 */
+	public static function is_no_code_page() {
+		if ( function_exists( 'is_checkout' ) && is_checkout() ) {
+			return true;
+		}
+		if ( function_exists( 'is_account_page' ) && is_account_page() ) {
+			return true;
+		}
+		if ( function_exists( 'is_wc_endpoint_url' ) && ( is_wc_endpoint_url( 'order-pay' ) || is_wc_endpoint_url( 'order-received' ) ) ) {
+			return true;
+		}
+		return false;
+	}
+
+	/**
+	 * Whether the visitor is a signed-in user who can edit posts (a contributor,
+	 * author, editor or administrator): custom code never runs in such a session
+	 * (ADR-0688 D6). False for a guest and for a customer account.
+	 *
+	 * @return bool
+	 */
+	public static function is_privileged() {
+		return function_exists( 'current_user_can' ) && current_user_can( 'edit_posts' );
 	}
 
 	/**
@@ -145,6 +190,13 @@ final class Verity_Storefront_Tags {
 		} else {
 			// The vendor ids are copies the merchant pastes from Verity, which
 			// shows them only when they render there; so both flags are on here.
+			// A testing tool's arm (plan 2026-12-11) has no plugin setting yet:
+			// `data-tool-capture` stays off until the plugin carries the flag.
+			// `meta_isolate` off renders `data-meta-original` (Meta's own
+			// script, ADR-0790); a missing key keeps the default (on).
+			// `meta_customer_id` on renders `data-meta-customer-id`, which lets
+			// the Meta pixel get a logged-in customer's id; a missing key keeps
+			// the default (off).
 			$attrs        = Verity_Storefront_Tag_Attributes::pixel(
 				$o['site_key'],
 				$o['consent_mode'],
@@ -155,7 +207,10 @@ final class Verity_Storefront_Tags {
 				$o['meta_pixel_id'],
 				$o['ga4_measurement_id'],
 				true,
-				true
+				true,
+				false,
+				! ( $o['meta_isolate'] ?? true ),
+				(bool) ( $o['meta_customer_id'] ?? false )
 			);
 			$attrs        = Verity_Storefront_Tag_Attributes::pixel_woocommerce(
 				$attrs,
@@ -163,13 +218,22 @@ final class Verity_Storefront_Tags {
 				! empty( $c['conversions'] ),
 				isset( $c['customer_id'] ) ? (int) $c['customer_id'] : 0,
 				isset( $c['commerce_events'] ) ? $c['commerce_events'] : null,
-				! empty( $c['identify_checkout'] )
+				! empty( $c['identify_checkout'] ),
+				isset( $c['server_cookie'] ) ? $c['server_cookie'] : null
+			);
+			$attrs        = Verity_Storefront_Tag_Attributes::pixel_no_code(
+				$attrs,
+				! empty( $c['no_code_checkout'] ),
+				! empty( $c['no_code_privileged'] )
 			);
 			$out['pixel'] = null === $attrs
 				? array( 'reason' => $invalid )
 				: array(
-					'src'   => Verity_Storefront_Tag_Attributes::script_url( $env, 'pixel' ),
-					'attrs' => $attrs,
+					'src'       => Verity_Storefront_Tag_Attributes::script_url( $env, 'pixel' ),
+					'attrs'     => $attrs,
+					// The early-hide stub hides what a code experiment changes; where
+					// custom code never runs (ADR-0688 D6) it stays out.
+					'hide_stub' => empty( $c['no_code_checkout'] ) && empty( $c['no_code_privileged'] ),
 				);
 		}
 
@@ -267,7 +331,8 @@ final class Verity_Storefront_Tags {
 	}
 
 	/**
-	 * Prints one tag through core: the opt-outs first (Cloudflare needs
+	 * Prints one tag through core (the Pixel with its early-hide stub when
+	 * the plan says so, then its queue stub): the opt-outs first (Cloudflare needs
 	 * data-cfasync before src; WP 7 sorts attributes by name, WP 6.5 keeps
 	 * array order), then src, async, the referrer policy on the loaders, then
 	 * the data attributes.
@@ -278,6 +343,12 @@ final class Verity_Storefront_Tags {
 	private static function print_tag( $tag, array $plan ) {
 		$opt_out = self::pairs( Verity_Storefront_Tag_Attributes::OPT_OUT );
 		if ( 'pixel' === $tag ) {
+			if ( ! empty( $plan['hide_stub'] ) ) {
+				// First, synchronous and inline, so it runs before the page
+				// below it paints (the Shopify embed's order). The opt-outs keep
+				// an optimizer from deferring it; they change nothing it runs.
+				wp_print_inline_script_tag( Verity_Storefront_Tag_Attributes::HIDE_STUB, $opt_out );
+			}
 			wp_print_inline_script_tag( Verity_Storefront_Tag_Attributes::PIXEL_STUB, $opt_out );
 		}
 		$attributes = $opt_out + array(
