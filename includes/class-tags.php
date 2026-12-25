@@ -126,27 +126,37 @@ final class Verity_Storefront_Tags {
 	}
 
 	/**
-	 * The Pixel's `data-commerce-events` value while "Send shop events" is on
-	 * (the plugin is then the page's only source of shop events, ADR-0641
-	 * §5), else null: `woocommerce-purchase` on an order-received page where
-	 * the plugin prints the purchase itself (the Pixel then also mutes a
-	 * mirrored dataLayer purchase), decided once per request at
-	 * template_redirect with the renderer's own predicate
-	 * (Verity_Storefront_Conversions::page_prints_purchase: on a block theme
-	 * the thank-you hook has already printed the purchase when wp_head
-	 * runs); `woocommerce` everywhere else. That page is per visitor and
-	 * decided uncacheable, so a value per page is safe there.
+	 * The Pixel's `data-commerce-events` value (ADR-0641 §5, amended by plan
+	 * 2026-12-25 a Woo purchase counts once), or null:
+	 *
+	 * - "Send shop events" on (the plugin is the page's only source of shop
+	 *   events): `woocommerce-purchase` on the plugin's order-received page
+	 *   (Verity_Storefront_Conversions::page_owns_purchase: every load of a
+	 *   valid order's page, printed or not, paid or not; the Pixel then also
+	 *   mutes a mirrored dataLayer purchase), `woocommerce` everywhere else.
+	 * - Shop events off, "Send orders server-side" on: the plugin still prints
+	 *   the purchase, so its page gets `woocommerce-purchase-only` (the Pixel
+	 *   mutes the mirrored purchase and keeps mirroring the cart events);
+	 *   null everywhere else.
+	 * - Both off: null (the purchase renderer does not run).
+	 *
+	 * That page is per visitor and decided uncacheable on every load
+	 * (Verity_Storefront_Conversions::decide_page), so a value per page is
+	 * safe there; every other page gets the same value for every visitor.
 	 *
 	 * @return string|null
 	 */
 	public static function commerce_events() {
-		if ( ! class_exists( 'Verity_Storefront_Cart_Events_Settings' ) || ! Verity_Storefront_Cart_Events_Settings::enabled() ) {
+		$shop_events = class_exists( 'Verity_Storefront_Cart_Events_Settings' ) && Verity_Storefront_Cart_Events_Settings::enabled();
+		$server_side = class_exists( 'Verity_Storefront_Conversions_Settings' ) && Verity_Storefront_Conversions_Settings::enabled();
+		if ( ! $shop_events && ! $server_side ) {
 			return null;
 		}
-		if ( class_exists( 'Verity_Storefront_Conversions' ) && Verity_Storefront_Conversions::page_prints_purchase() ) {
-			return 'woocommerce-purchase';
+		$owned = class_exists( 'Verity_Storefront_Conversions' ) && Verity_Storefront_Conversions::page_owns_purchase();
+		if ( $shop_events ) {
+			return $owned ? 'woocommerce-purchase' : 'woocommerce';
 		}
-		return 'woocommerce';
+		return $owned ? 'woocommerce-purchase-only' : null;
 	}
 
 	/**

@@ -4,7 +4,7 @@ Tags: woocommerce, site search, analytics, pixel, chat
 Requires at least: 6.5
 Tested up to: 7.2
 Requires PHP: 7.4
-Stable tag: 0.5.0
+Stable tag: 0.5.1
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -102,6 +102,10 @@ Verity's terms of service: https://ask-verity.com/terms
 Verity's privacy policy: https://ask-verity.com/privacy
 
 == Changelog ==
+
+= 0.5.1 =
+* A purchase now counts once when the order confirmation page loads again (a refresh, or the return from a banking app in a second window). Before, such a reload could record the order again from your site's own data layer.
+* With "Send shop events" off and "Send orders server-side" on, the purchase on the order confirmation page is no longer also counted from your site's data layer; the other shop events stay as they were.
 
 = 0.5.0 =
 * Meta's browser cookies (`_fbp`, `_fbc`) in the newer format, with an extra part at the end, now reach Meta with your orders unchanged. Before, orders from shoppers with such a cookie went to Meta without it, so Meta matched fewer of them.

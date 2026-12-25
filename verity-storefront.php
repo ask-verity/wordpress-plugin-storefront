@@ -3,7 +3,7 @@
  * Plugin Name:          Verity
  * Plugin URI:           https://ask-verity.com/integrations/woocommerce
  * Description:          Adds the Verity Pixel, site search and website chat tags to your store. Nothing loads until you enter a site key and switch a feature on.
- * Version:              0.5.0
+ * Version:              0.5.1
  * Requires at least:    6.5
  * Requires PHP:         7.4
  * WC requires at least: 9.0
@@ -27,7 +27,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
 
-define( 'VERITY_STOREFRONT_VERSION', '0.5.0' );
+define( 'VERITY_STOREFRONT_VERSION', '0.5.1' );
 define( 'VERITY_STOREFRONT_FILE', __FILE__ );
 define( 'VERITY_STOREFRONT_DIR', plugin_dir_path( __FILE__ ) );
 define( 'VERITY_STOREFRONT_MIN_PHP', '7.4' );

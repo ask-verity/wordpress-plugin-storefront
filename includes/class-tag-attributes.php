@@ -100,10 +100,24 @@ final class Verity_Storefront_Tag_Attributes {
 	/**
 	 * The closed values of `data-commerce-events` (sites.py
 	 * WOOCOMMERCE_COMMERCE_EVENTS_VALUES): `woocommerce` with "Send shop
-	 * events" on, `woocommerce-purchase` on an order-received page where the
-	 * plugin prints the purchase itself.
+	 * events" on, `woocommerce-purchase` on the plugin's order-received page
+	 * with shop events on, `woocommerce-purchase-only` on that page with shop
+	 * events off and "Send orders server-side" on
+	 * (Verity_Storefront_Tags::commerce_events).
 	 */
 	const PIXEL_COMMERCE_EVENTS_VALUES = array(
+		'woocommerce',
+		'woocommerce-purchase',
+		'woocommerce-purchase-only',
+	);
+
+	/**
+	 * The `data-commerce-events` values next to which `data-identify-checkout`
+	 * renders: the ones that load wc1.js (the SDK's `wc && wc < 4`), the
+	 * script that reads the checkout e-mail field. `woocommerce-purchase-only`
+	 * loads no wc1.js.
+	 */
+	const PIXEL_IDENTIFY_CHECKOUT_WITH = array(
 		'woocommerce',
 		'woocommerce-purchase',
 	);
@@ -337,9 +351,11 @@ final class Verity_Storefront_Tag_Attributes {
 	 * `$commerce_events` is one of PIXEL_COMMERCE_EVENTS_VALUES (null with
 	 * "Send shop events" off; any other value renders no attribute), and
 	 * last `data-identify-checkout="1"` with "Identify shoppers by e-mail"
-	 * on (`$identify_checkout` true), only next to `data-commerce-events`:
-	 * wc1.js, which reads the field, loads only on such a page. The same on
-	 * every page, so a cached page stays the same for every visitor.
+	 * on (`$identify_checkout` true), only next to a `data-commerce-events`
+	 * value in PIXEL_IDENTIFY_CHECKOUT_WITH: wc1.js, which reads the field,
+	 * loads only on such a page. The same on every cacheable page, so a
+	 * cached page stays the same for every visitor (the order-received page,
+	 * the only one with a value of its own, is uncacheable).
 	 *
 	 * Last, independently of both switches, `data-server-cookie` with the
 	 * shop's sync endpoint (`$server_cookie`, Verity_Storefront_Visitor_Cookie,
@@ -378,7 +394,7 @@ final class Verity_Storefront_Tag_Attributes {
 		}
 		if ( $events ) {
 			$attrs[] = array( 'data-commerce-events', $commerce_events );
-			if ( true === $identify_checkout ) {
+			if ( true === $identify_checkout && in_array( $commerce_events, self::PIXEL_IDENTIFY_CHECKOUT_WITH, true ) ) {
 				$attrs[] = array( 'data-identify-checkout', self::PIXEL_IDENTIFY_CHECKOUT_VALUE );
 			}
 		}

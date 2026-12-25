@@ -19,6 +19,9 @@ final class Verity_Storefront_Cart_Events_Builder {
 	/** The events the plugin sends. */
 	const EVENTS = array( 'view_item', 'add_to_cart', 'remove_from_cart', 'begin_checkout', 'purchase' );
 
+	/** The collect service's EVENT_ID_RE: a lowercase UUIDv4 (apps/collect/collect/validation.py). */
+	const EVENT_ID_RE = '/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/D';
+
 	/** The events that wait in the session queue; the rest are printed at render. */
 	const QUEUED = array( 'add_to_cart', 'remove_from_cart' );
 
@@ -212,9 +215,12 @@ final class Verity_Storefront_Cart_Events_Builder {
 	 * event, or null when there is none. Names come from the closed list and
 	 * props are hex-escaped JSON, so nothing a shop owner typed (a product
 	 * name) can close the script tag. `window.vrt&&`: a page without the
-	 * Pixel's stub gets no error.
+	 * Pixel's stub gets no error. A `purchase` with an `id` in the UUIDv4
+	 * shape (Verity_Storefront_Conversions::purchase_event_id) passes it as
+	 * the fourth argument, the Pixel's event id for that purchase (an older
+	 * Pixel ignores it); any other id is dropped.
 	 *
-	 * @param array $events Events: name, props.
+	 * @param array $events Events: name, props, and for `purchase` optionally id.
 	 * @return string|null
 	 */
 	public static function script( array $events ) {
@@ -227,7 +233,10 @@ final class Verity_Storefront_Cart_Events_Builder {
 			if ( ! is_string( $json ) ) {
 				continue;
 			}
-			$out .= "window.vrt&&vrt('track','" . $event['name'] . "'," . $json . ');';
+			$id   = ( 'purchase' === $event['name'] && isset( $event['id'] ) && is_string( $event['id'] ) && 1 === preg_match( self::EVENT_ID_RE, $event['id'] ) )
+				? ",'" . $event['id'] . "'"
+				: '';
+			$out .= "window.vrt&&vrt('track','" . $event['name'] . "'," . $json . $id . ');';
 		}
 		return '' === $out ? null : $out;
 	}

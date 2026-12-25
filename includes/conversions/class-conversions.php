@@ -20,14 +20,19 @@ defined( 'ABSPATH' ) || exit;
  *   saves the order after both hooks. Verity reads the meta from the REST
  *   order and the webhook payload.
  * - On the order-received page (`woocommerce_thankyou`) the Pixel's public
- *   `vrt('track', 'purchase', …)` is printed once per order, with the order
- *   id as `transaction_id`, so the browser Purchase and Verity's server-side
- *   Purchase deduplicate, and the order lines as `items` (plan 2026-11-23
- *   woo cart events D4). This renderer runs while "Send orders server-side"
- *   or "Send shop events" is on. The page carries one visitor's order, so it
- *   is decided uncacheable at `template_redirect`; without that decision
- *   (headers already sent, a thank-you page on another URL) the purchase
- *   prints without items, as before shop events.
+ *   `vrt('track', 'purchase', …)` is printed once per paid order, with the
+ *   order id as `transaction_id`, so the browser Purchase and Verity's
+ *   server-side Purchase deduplicate, the order lines as `items` (plan
+ *   2026-11-23 woo cart events D4) and an event id derived from the order
+ *   (purchase_event_id), so two loads that both print still end as one
+ *   Pixel row. This renderer runs while "Send orders server-side" or "Send
+ *   shop events" is on. The plugin owns that page on every load, printed or
+ *   not, paid or not (page_owns_purchase; the Pixel's dataLayer mirror stays
+ *   muted there, plan 2026-12-25 a Woo purchase counts once). The page
+ *   carries one visitor's order, so it is decided uncacheable at
+ *   `template_redirect`; without that decision (headers already sent, a
+ *   thank-you page on another URL) the purchase prints without items, as
+ *   before shop events.
  * - The `_vrt_*` order meta is personal data (click ids): it joins
  *   WordPress's personal data export and erasure.
  *
@@ -57,11 +62,9 @@ final class Verity_Storefront_Conversions {
 	private static $page_no_store = false;
 
 	/**
-	 * Whether this page prints a purchase, as decided at template_redirect
-	 * (null: not decided in this request). Kept because the render itself
-	 * changes the answer: on a block theme the template, and with it
-	 * `woocommerce_thankyou`, renders before `wp_head`, so by the time the
-	 * Pixel tag is printed the order is already marked printed.
+	 * Whether the plugin owns this page's purchase, as decided at
+	 * template_redirect (null: not decided in this request). Kept so the
+	 * cache decision and the Pixel tag read one answer per request.
 	 *
 	 * @var bool|null
 	 */
@@ -139,7 +142,8 @@ final class Verity_Storefront_Conversions {
 
 	/**
 	 * Whether the purchase of this order is still to be printed: an order,
-	 * not printed before, and a status that is a purchase.
+	 * not printed before, and a status that is a purchase. The print only:
+	 * whether the page is the plugin's is received_order().
 	 *
 	 * @param mixed $order The order (WC_Order), or false.
 	 * @return bool
@@ -152,14 +156,18 @@ final class Verity_Storefront_Conversions {
 	}
 
 	/**
-	 * The order whose purchase this page prints, or null: on the
-	 * order-received endpoint, the order of the `order-received` query var
-	 * whose key matches the `key` query arg (WooCommerce's own check before
-	 * it fires `woocommerce_thankyou`), owned by the viewer when it has a
-	 * customer (WooCommerce asks anyone else to log in and prints no order),
-	 * and still to be printed. Read from the request alone, so it answers the
-	 * same at template_redirect (the cache decision) and at wp_head priority 1
-	 * (the Pixel tag's `data-commerce-events`) as render_purchase does later.
+	 * The order of this order-received page, or null: on the order-received
+	 * endpoint, the order of the `order-received` query var whose key matches
+	 * the `key` query arg (WooCommerce's own check before it fires
+	 * `woocommerce_thankyou`), owned by the viewer when it has a customer
+	 * (WooCommerce asks anyone else to log in and prints no order). Printed
+	 * before or not, paid or not: the plugin owns the purchase of this page
+	 * on every load, so a reload (Mollie's return in a second session, a
+	 * refresh) is never counted again by the dataLayer mirror. Whether the
+	 * purchase is printed on this load is will_render(). Read from the
+	 * request alone, so it answers the same at template_redirect (the cache
+	 * decision) and at wp_head priority 1 (the Pixel tag's
+	 * `data-commerce-events`).
 	 *
 	 * @return object|null
 	 */
@@ -182,7 +190,7 @@ final class Verity_Storefront_Conversions {
 			if ( $customer > 0 && (int) get_current_user_id() !== $customer ) {
 				return null;
 			}
-			return self::will_render( $order ) ? $order : null;
+			return method_exists( $order, 'get_meta' ) ? $order : null;
 		} catch ( \Throwable $e ) {
 			self::log( $e );
 			return null;
@@ -190,14 +198,15 @@ final class Verity_Storefront_Conversions {
 	}
 
 	/**
-	 * Whether this page prints a purchase: the decision made at
+	 * Whether the plugin owns this page's purchase (an order-received page
+	 * of a valid order, received_order()): the decision made at
 	 * template_redirect, or (not decided in this request) the predicate now.
-	 * The Pixel tag's `data-commerce-events` reads this, never the predicate
-	 * itself (see $page_purchase).
+	 * The Pixel tag's `data-commerce-events` reads this (Verity_Storefront_Tags::commerce_events,
+	 * which also checks that the renderer runs).
 	 *
 	 * @return bool
 	 */
-	public static function page_prints_purchase(): bool {
+	public static function page_owns_purchase(): bool {
 		if ( null !== self::$page_purchase ) {
 			return self::$page_purchase;
 		}
@@ -205,10 +214,11 @@ final class Verity_Storefront_Conversions {
 	}
 
 	/**
-	 * `template_redirect` (late, after any redirect): the order-received page
-	 * that will print a purchase carries one visitor's order lines, so it is
-	 * marked uncacheable here, before any output (the shop events module's
-	 * own no-store rule). Headers already sent: the purchase prints without
+	 * `template_redirect` (late, after any redirect): the plugin's
+	 * order-received page carries one visitor's order (its lines, and a
+	 * `data-commerce-events` value of its own), so it is marked uncacheable
+	 * here, before any output (the shop events module's own no-store rule),
+	 * on every load. Headers already sent: the purchase prints without
 	 * items.
 	 *
 	 * @return void
@@ -254,12 +264,32 @@ final class Verity_Storefront_Conversions {
 					array(
 						'name'  => 'purchase',
 						'props' => $props,
+						'id'    => self::purchase_event_id( $order->get_id() ),
 					),
 				)
 			);
 		} catch ( \Throwable $e ) {
 			self::log( $e );
 		}
+	}
+
+	/**
+	 * The Pixel event id of an order's purchase: sha256 of `purchase|<order
+	 * id>` shaped as a UUIDv4 (the collect service accepts only that shape;
+	 * the Shopify web pixel's eventIdFromHash does the same with the
+	 * checkout token). Two loads that both print, before either saved
+	 * PURCHASE_RENDERED, send the same id, and Pixel staging keeps one row
+	 * per (site_key, verity_id, event_id). Not a secret: the order id is in
+	 * `transaction_id` next to it.
+	 *
+	 * @param int $order_id The order id.
+	 * @return string
+	 */
+	public static function purchase_event_id( $order_id ) {
+		$h     = substr( hash( 'sha256', 'purchase|' . (string) (int) $order_id ), 0, 32 );
+		$h[12] = '4';
+		$h[16] = substr( '89ab', hexdec( $h[16] ) & 3, 1 );
+		return substr( $h, 0, 8 ) . '-' . substr( $h, 8, 4 ) . '-' . substr( $h, 12, 4 ) . '-' . substr( $h, 16, 4 ) . '-' . substr( $h, 20, 12 );
 	}
 
 	/**
